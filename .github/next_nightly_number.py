@@ -62,12 +62,18 @@ def nightly_version(feed):
     raise ValueError("feed has no nightly version")
 
 
+# Test builds 442-455 were handed out without updating the
+# feed, so the feed still says 441. Never reissue a number
+# below the last test build (Ann, 2026-12-27).
+BUILD_NUM_FLOOR = 455
+
+
 def next_number(feed):
     version = nightly_version(feed)
     segments = str(version).split(".")
     if len(segments) != 4 or not segments[3].isdigit():
         raise ValueError(f"unexpected nightly version {version!r}")
-    return int(segments[3]) + 1
+    return max(int(segments[3]), BUILD_NUM_FLOOR) + 1
 
 
 def main(argv=None):
