@@ -45,7 +45,6 @@ workflows:
         HOMEBREW_NO_AUTO_UPDATE: "1"
         # 版号不带后缀，构建号由读源加一注入，和每夜版同号；
         # 内测不发布、源不变，所以每次内测号都一样。
-        VERSION_SUFFIX: ""
     scripts:
       - name: Resolve nightly number
         script: |
@@ -90,7 +89,6 @@ workflows:
         archive_path: archive
         HOMEBREW_NO_AUTO_UPDATE: "1"
         # 版号干净不带后缀；构建号由读源加一注入，不写死。
-        VERSION_SUFFIX: ""
         GITHUB_REPOSITORY: vaeann/LiveContainer
     scripts:
       - name: Resolve nightly number
