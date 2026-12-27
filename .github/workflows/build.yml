@@ -1,10 +1,15 @@
 name: Xcode - Build
 
-# Ann (2026-12-17): the nightly release step skips
-# when the nightly tag already points at HEAD
-# (only-when-changed), so republishing with a newer
-# embedded SideStore needs a new commit here, not
-# just a manual dispatch of the same commit.
+# Ann (2026-12-17): the nightly release step skips when the
+# nightly tag already points at HEAD (only-when-changed), so
+# republishing with a newer embedded SideStore needs a new
+# commit here, not just a manual dispatch of the same commit.
+# Ann (2026-12-27): the feeds point at versioned package assets
+# (LiveContainer-<version>.ipa) that are never overwritten;
+# the fixed-name packages are only the rolling manual
+# download.  Packages upload first, then apps_nightly.json,
+# then apps_ss_lc.json, so a feed never points at a package
+# that has not been published yet.
 # Embedded SideStore nightly: 0.7.0.148 (2026-12-25).
 
 on: 
@@ -139,42 +144,60 @@ jobs:
           COMMIT_MSG=$(git log -1 --pretty=%s)
           echo "COMMIT_SHA=$COMMIT_SHA" >> $GITHUB_ENV
           echo "COMMIT_MSG=$COMMIT_MSG" >> $GITHUB_ENV
-      - name: Update AltStore source
-        id: update_source
+      - name: Check nightly tag
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/release_assets.py check-unchanged
+      - name: Prepare versioned packages
+        if: env.SKIP_RELEASE != 'true'
+        run: |
+          python3 .github/release_assets.py prepare
+          echo "RELEASE_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+      - name: Upload packages to nightly release
+        if: env.SKIP_RELEASE != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/release_assets.py upload-packages
+      - name: Generate apps_nightly.json
+        if: env.SKIP_RELEASE != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NIGHTLY_LINK: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
           commit_sha: ${{ env.COMMIT_SHA }}
           commit_msg: ${{ env.COMMIT_MSG }}
         run: |
-          python .github/update_json.py
-      - name: Nightly Release
-        uses: andelf/nightly-release@5834076edc55cc05975561c9722043f072ac5c26
+          python3 .github/update_json.py
+      - name: Upload apps_nightly.json
+        if: env.SKIP_RELEASE != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with: 
-          body: |
-            **提交：** [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-            **说明：** ${{ github.event.head_commit.message }}
-            
-            每夜构建，由 GitHub Actions 自动生成（[构建记录](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }})）。
-          files: |
-            ${{ needs.build.outputs.artifact }}
-            ${{ needs.build.outputs.artifact2 }}
-            .github/apps_nightly.json
-      - name: Refresh SideStore feed from this release
+        run: |
+          python3 .github/release_assets.py upload-source nightly .github/apps_nightly.json
+      - name: Generate apps_ss_lc.json
+        if: env.SKIP_RELEASE != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SS_LC_ONLY: "1"
           commit_sha: ${{ env.COMMIT_SHA }}
           commit_msg: ${{ env.COMMIT_MSG }}
         run: |
-          python .github/update_json.py
-      - name: Update apps.json in Release 1.0
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: "1.0"
-          files: |
-            .github/apps_ss_lc.json
+          python3 .github/update_json.py
+      - name: Upload apps_ss_lc.json to Release 1.0
+        if: env.SKIP_RELEASE != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/release_assets.py upload-source 1.0 .github/apps_ss_lc.json
+      - name: Finalize nightly release
+        if: env.SKIP_RELEASE != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_BODY: |
+            **提交：** [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
+            **说明：** ${{ github.event.head_commit.message }}
+
+            每夜构建，由 GitHub Actions 自动生成（[构建记录](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }})）。
+        run: |
+          python3 .github/release_assets.py finalize

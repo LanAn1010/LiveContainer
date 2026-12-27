@@ -1,9 +1,13 @@
+import hashlib
 import json
 import plistlib
 import re
 import requests
 import os
-from datetime import datetime
+import time
+import zipfile
+from datetime import datetime, timezone
+from urllib.parse import quote
 
 def prepare_description(text):
     text = re.sub('<[^<]+?>', '', text) # Remove HTML tags
@@ -14,8 +18,163 @@ def prepare_description(text):
     text = re.sub(r'\r\n\r\n', '\r \n', text) # Replace \r\n\r\n with \r \n (avoid incorrect display of the description regarding paragraphs)
     return text
 
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_ipa_version(path):
+    """Version stamped inside a local IPA; both plist keys must agree."""
+    with zipfile.ZipFile(path) as archive:
+        plist_names = [
+            name
+            for name in archive.namelist()
+            if name.startswith("Payload/")
+            and name.endswith(".app/Info.plist")
+            and name.count("/") == 2
+        ]
+        if len(plist_names) != 1:
+            raise ValueError(
+                f"{path}: expected one Payload/*.app/Info.plist, "
+                f"found {len(plist_names)}"
+            )
+        info = plistlib.loads(archive.read(plist_names[0]))
+    short_version = info.get("CFBundleShortVersionString")
+    bundle_version = info.get("CFBundleVersion")
+    if not short_version:
+        raise ValueError(f"{path}: CFBundleShortVersionString is missing")
+    if bundle_version and bundle_version != short_version:
+        raise ValueError(
+            f"{path}: CFBundleVersion {bundle_version!r} does not match "
+            f"CFBundleShortVersionString {short_version!r}"
+        )
+    return short_version
+
+
+def local_package(repo_url, ipa_path, prefix):
+    """Feed fields for the just-built local IPA.
+
+    Version, size and SHA-256 all come from the local package,
+    never from the previous release's assets, and the download
+    URL names the versioned asset so the next build cannot
+    overwrite the package this feed entry describes.
+    """
+    version = read_ipa_version(ipa_path)
+    asset_name = f"{prefix}-{version}.ipa"
+    return {
+        "version": version,
+        "downloadURL": (
+            f"https://github.com/{repo_url}/releases/download/nightly/"
+            f"{quote(asset_name)}"
+        ),
+        "size": os.path.getsize(ipa_path),
+        "sha256": sha256_file(ipa_path),
+    }
+
+
+def feed_date(release):
+    return (
+        os.environ.get("RELEASE_DATE")
+        or (release or {}).get("published_at")
+        or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+
+
+def fetch_previous_app(repo_url, feed_name, label):
+    """Currently published feed's app entry, for channel carry-over.
+
+    A 404 means the feed was never published (first channeled
+    build): return None and let the template seed the channels.
+    Any other failure -- network, rate limit, unparseable body --
+    is retried, then raised: falling back to the template here
+    would silently drop the stable/alpha channels from the new
+    feed, and the next build could not carry them back because
+    the published feed would no longer have them.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    token = os.environ.get("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = (
+        f"https://github.com/{repo_url}/releases/download/"
+        f"{'nightly' if feed_name == 'apps_nightly.json' else '1.0'}"
+        f"/{feed_name}"
+    )
+    last_error = None
+    for attempt in range(3):
+        try:
+            response = requests.get(url, headers=headers, timeout=30)
+            if response.status_code == 404:
+                print(f"Previous {label} feed not published yet; "
+                      "using template channels.")
+                return None
+            response.raise_for_status()
+            return response.json()["apps"][0]
+        except Exception as e:
+            last_error = e
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+    raise RuntimeError(
+        f"Previous {label} feed could not be fetched ({last_error}); "
+        "refusing to regenerate it without its stable/alpha channels"
+    )
+
+
+def real_channel_tracks(app):
+    """Non-nightly tracks in an app entry that carry a real release.
+
+    A stable placeholder (version 0.0.0, or pointing at a rolling
+    fixed-name nightly asset) does not count: preserved_channels
+    drops those on purpose.
+    """
+    rolling_names = (
+        "/releases/download/nightly/LiveContainer.ipa",
+        "/releases/download/nightly/LiveContainer+SideStore.ipa",
+        "/releases/download/nightly/LiveContainer%2BSideStore.ipa",
+    )
+    tracks = set()
+    for channel in (app or {}).get("releaseChannels", []):
+        track = channel.get("track")
+        releases = channel.get("releases") or []
+        if not track or track == "nightly" or not releases:
+            continue
+        first = releases[0]
+        if track == "stable" and (
+            first.get("version") == "0.0.0"
+            or first.get("downloadURL", "").endswith(rolling_names)
+        ):
+            continue
+        tracks.add(track)
+    return tracks
+
+
+def assert_channels_preserved(previous_app, new_channels, label):
+    """Stop if regeneration would lose a real stable/alpha channel."""
+    before = real_channel_tracks(previous_app)
+    after = {
+        channel.get("track")
+        for channel in new_channels
+        if channel.get("track") not in (None, "nightly")
+    }
+    lost = before - after
+    if lost:
+        raise RuntimeError(
+            f"Regenerated {label} feed would lose channel(s) "
+            f"{sorted(lost)}; refusing to publish it"
+        )
+
 def fetch_latest_release(repo_url, is_nightly: bool):
-    api_url = f"https://api.github.com/repos/{repo_url}/releases"
+    # The nightly release is old; as stable releases accumulate
+    # it falls off the first page of the release list, so look
+    # it up by tag directly instead of searching the list.
+    api_url = (
+        f"https://api.github.com/repos/{repo_url}/releases/tags/nightly"
+        if is_nightly
+        else f"https://api.github.com/repos/{repo_url}/releases"
+    )
     headers = {
         "Accept": "application/vnd.github+json",
     }
@@ -27,12 +186,16 @@ def fetch_latest_release(repo_url, is_nightly: bool):
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        response = requests.get(api_url, headers=headers)
+        response = requests.get(api_url, headers=headers, timeout=30)
+        if is_nightly and response.status_code == 404:
+            return []
         response.raise_for_status()
+        if is_nightly:
+            return [response.json()]
         releases = response.json()
         latest_release = next((
             release for release in releases
-            if (release["tag_name"] == "nightly") == is_nightly
+            if release["tag_name"] != "nightly"
         ), None)
         return [latest_release] if latest_release else []
     except requests.RequestException as e:
@@ -146,9 +309,11 @@ def update_json_file_release(repo_url, json_file, latest_release):
 def update_json_file_nightly(repo_url, json_file, nightly_release):
     if isinstance(nightly_release, list) and nightly_release:
         nightly_release = next((item for item in nightly_release if item["tag_name"] == "nightly"), None)
-    else:
-        print("Error getting nightly release")
-        return
+    if not isinstance(nightly_release, dict):
+        # Packages upload before this feed; a missing nightly
+        # release here means publishing is already broken, and
+        # uploading the stale template would make it worse.
+        raise RuntimeError("Nightly release not found after package upload")
 
     try:
         with open(json_file, "r") as file:
@@ -160,22 +325,12 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
 
     app = data["apps"][0]
 
-    with open("LiveContainer/Info.plist", 'rb') as infile:
-        info_plist = plistlib.load(infile)
-    base_version = info_plist["CFBundleShortVersionString"]
-    tag = nightly_release["tag_name"]
-    # build_github.sh stamps the packaged app's CFBundleVersion
-    # as CFBundleShortVersionString + "." + GITHUB_RUN_NUMBER;
-    # the source plist only ever carries the three-segment base,
-    # so compose the full version exactly the same way (same
-    # pattern as regenerate_ss_lc_feed below). Writing only the
-    # base made this feed's version permanently LOWER than the
-    # version installed on device, so standalone LiveContainer
-    # never reported an update from its own source.
-    run_number = os.environ.get("GITHUB_RUN_NUMBER")
-    version = f"{base_version}.{run_number}" if run_number else base_version
-    version_date = nightly_release["published_at"]
-    date_obj = datetime.strptime(version_date, "%Y-%m-%dT%H:%M:%SZ")
+    # The feed describes the just-built local package.  This step
+    # runs after the packages are uploaded and before this feed
+    # is, so the versioned asset named here already exists.
+    package = local_package(repo_url, "LiveContainer.ipa", "LiveContainer")
+    version = package["version"]
+    version_date = feed_date(nightly_release)
 
     nightly_link = os.environ.get("NIGHTLY_LINK", "")
     commit_sha = os.environ.get("commit_sha", "")[:7]
@@ -189,37 +344,13 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
 """
     description = prepare_description(description)
 
-    assets = nightly_release.get("assets", [])
-    download_url = None
-    for asset in assets:
-        if asset["name"] == f"LiveContainer.ipa":
-            download_url = asset["browser_download_url"]
-            break
-
-    if download_url is None:
-        print("Error: IPA file not found in release assets.")
-        return
-
-    # The size must come from the just-built local package, not from
-    # the release object: this step runs BEFORE the new IPA is
-    # uploaded, so the release the API returns is still the previous
-    # build and its asset size is the old package's size (one version
-    # behind -- 361 recorded 359's size, 362 recorded 361's). The
-    # local LiveContainer.ipa is the new package this run will
-    # upload (downloaded by the "Download a Build Artifact" step
-    # above), so its size is always correct.
-    try:
-        size = os.path.getsize("LiveContainer.ipa")
-    except OSError as e:
-        print(f"Error getting local IPA size: {e}")
-        return
-
     version_entry = {
         "version": version,
         "date": version_date,
         "localizedDescription": description,
-        "downloadURL": download_url,
-        "size": size,
+        "downloadURL": package["downloadURL"],
+        "size": package["size"],
+        "sha256": package["sha256"],
         "commit": commit_sha,
         "headline": commit_msg
     }
@@ -231,8 +362,9 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
         "version": version,
         "versionDate": version_date,
         "versionDescription": description,
-        "downloadURL": download_url,
-        "size": size,
+        "downloadURL": package["downloadURL"],
+        "size": package["size"],
+        "sha256": package["sha256"],
         "commit": commit_sha,
         "headline": commit_msg
     })
@@ -240,33 +372,21 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
     # Only the nightly channel describes this build. The stable
     # channel changes solely on an explicit promotion, so carry
     # the non-nightly channels over from the currently published
-    # feed (at this point in the workflow the nightly release
-    # still holds the previous build's feed); the committed
-    # template is the fallback if that fetch fails. Same pattern
+    # feed (the packages are uploaded before this feed, so the
+    # published feed is still the previous build's). A fetch
+    # failure other than 404 stops the build instead of falling
+    # back to the template and dropping those channels. Same pattern
     # as regenerate_ss_lc_feed and generate_vaeann_feed.py. The
     # template's stable entry is an unseeded placeholder
     # (version 0.0.0 / rolling nightly URL) until a permanent
     # per-version release exists, and preserved_channels drops
     # such placeholders, so no fake stable ever ships.
-    previous_app = None
-    try:
-        headers = {"Accept": "application/vnd.github+json"}
-        token = os.environ.get("GITHUB_TOKEN")
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        response = requests.get(
-            f"https://github.com/{repo_url}/releases/download/nightly/apps_nightly.json",
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-        previous_app = response.json()["apps"][0]
-    except Exception as e:
-        print(f"Previous nightly feed unavailable ({e}); using template channels.")
+    previous_app = fetch_previous_app(repo_url, "apps_nightly.json", "nightly")
     nightly_channel = {"track": "nightly", "releases": [dict(version_entry)]}
     app["releaseChannels"] = [nightly_channel] + preserved_channels(
         previous_app, app
     )
+    assert_channels_preserved(previous_app, app["releaseChannels"], "nightly")
 
     data["news"] = []
 
@@ -394,14 +514,24 @@ def preserved_channels(previous_app, template_app):
     """Pick the non-nightly channels that survive a regeneration.
 
     The previously published feed is the live truth and wins; the
-    committed template is the fallback (first channeled build, or
-    the previous feed could not be read). A stable entry whose
+    committed template only seeds the first channeled build
+    (previous feed 404). A stable entry whose
     downloadURL still points into the rolling nightly release is
     a leftover mirror from before the channels were separated,
     not a promotion, and is ignored: a real promotion always
     points at a permanent per-version release, because the
     nightly asset is overwritten by the next build.
     """
+    # A stable entry pointing at a rolling fixed-name nightly
+    # asset is a leftover mirror, not a promotion.  A versioned
+    # nightly asset (LiveContainer-<version>.ipa) is immutable,
+    # so a stable entry pointing at one is a real promotion and
+    # is carried over.
+    rolling_names = (
+        "/releases/download/nightly/LiveContainer.ipa",
+        "/releases/download/nightly/LiveContainer+SideStore.ipa",
+        "/releases/download/nightly/LiveContainer%2BSideStore.ipa",
+    )
     picked = {}
     for source in (previous_app, template_app):
         if not source:
@@ -416,7 +546,7 @@ def preserved_channels(previous_app, template_app):
             first = releases[0]
             if track == "stable" and (
                 first.get("version") == "0.0.0"
-                or "/releases/download/nightly/" in first.get("downloadURL", "")
+                or first.get("downloadURL", "").endswith(rolling_names)
             ):
                 continue
             picked[track] = channel
@@ -433,43 +563,28 @@ def regenerate_ss_lc_feed(repo_url, nightly_release):
     # Ann's fork: the apps_ss_lc feed is the bundled SideStore's
     # built-in source, and it must describe HER latest combined
     # build. Rebuild it from the committed template
-    # (.github/apps_ss_lc.json) plus the just-published nightly
-    # release's LiveContainer+SideStore.ipa asset. Runs after the
-    # nightly release step (SS_LC_ONLY=1), so the release it reads
-    # is the current build, not the previous one. The version is
-    # the full four-part build version, matching what
-    # build_github.sh stamps into the IPA
-    # (CFBundleShortVersionString + "." + GITHUB_RUN_NUMBER).
+    # (.github/apps_ss_lc.json) plus the just-built local
+    # LiveContainer+SideStore.ipa. Runs after the packages and
+    # apps_nightly.json are uploaded (SS_LC_ONLY=1), and this
+    # feed is uploaded last, so it never points at a package
+    # that has not been published yet. Version, size and
+    # SHA-256 come from the local package, and the download
+    # URL names the immutable versioned asset.
     if isinstance(nightly_release, list) and nightly_release:
         nightly_release = nightly_release[0]
-    else:
-        print("Error getting nightly release")
-        return
+    elif not isinstance(nightly_release, dict):
+        nightly_release = None
 
     json_file = "./.github/apps_ss_lc.json"
     with open(json_file, "r") as file:
         data = json.load(file)
 
     app = data["apps"][0]
-
-    with open("LiveContainer/Info.plist", 'rb') as infile:
-        info_plist = plistlib.load(infile)
-    base_version = info_plist["CFBundleShortVersionString"]
-    run_number = os.environ.get("GITHUB_RUN_NUMBER")
-    version = f"{base_version}.{run_number}" if run_number else base_version
-
-    assets = nightly_release.get("assets", [])
-    download_url = None
-    size = None
-    for asset in assets:
-        if asset["name"] == "LiveContainer+SideStore.ipa":
-            download_url = asset["browser_download_url"]
-            size = asset["size"]
-            break
-
-    if download_url is None or size is None:
-        print("Error: LiveContainer+SideStore.ipa not found in release assets.")
-        return
+    package = local_package(
+        repo_url, "LiveContainer+SideStore.ipa", "LiveContainer+SideStore"
+    )
+    version = package["version"]
+    version_date = feed_date(nightly_release)
 
     commit_sha = os.environ.get("commit_sha", "")[:7]
     commit_msg = os.environ.get("commit_msg", "").strip()
@@ -480,44 +595,34 @@ def regenerate_ss_lc_feed(repo_url, nightly_release):
 
     version_entry = {
         "version": version,
-        "date": nightly_release["published_at"],
+        "date": version_date,
         "localizedDescription": description,
-        "downloadURL": download_url,
-        "size": size
+        "downloadURL": package["downloadURL"],
+        "size": package["size"],
+        "sha256": package["sha256"]
     }
 
     app["versions"] = [version_entry]
     app.update({
         "version": version,
-        "versionDate": nightly_release["published_at"],
+        "versionDate": version_date,
         "versionDescription": description,
-        "downloadURL": download_url,
-        "size": size
+        "downloadURL": package["downloadURL"],
+        "size": package["size"],
+        "sha256": package["sha256"]
     })
     # Only the nightly channel describes this build. The stable /
     # alpha channels change solely on an explicit promotion, so
     # carry them over from the currently published feed (fetched
-    # from Release 1.0, where the feed lives); the committed
-    # template is the fallback if that fetch fails.
-    previous_app = None
-    try:
-        headers = {"Accept": "application/vnd.github+json"}
-        token = os.environ.get("GITHUB_TOKEN")
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        response = requests.get(
-            f"https://github.com/{repo_url}/releases/download/1.0/apps_ss_lc.json",
-            headers=headers,
-            timeout=30,
-        )
-        response.raise_for_status()
-        previous_app = response.json()["apps"][0]
-    except Exception as e:
-        print(f"Previous combo feed unavailable ({e}); using template channels.")
+    # from Release 1.0, where the feed lives). A fetch failure
+    # other than 404 stops the build instead of falling back to
+    # the template and dropping those channels.
+    previous_app = fetch_previous_app(repo_url, "apps_ss_lc.json", "combo")
     nightly_channel = {"track": "nightly", "releases": [dict(version_entry)]}
     app["releaseChannels"] = [nightly_channel] + preserved_channels(
         previous_app, app
     )
+    assert_channels_preserved(previous_app, app["releaseChannels"], "combo")
 
     data["news"] = []
 

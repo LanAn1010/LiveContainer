@@ -15,7 +15,7 @@ mv "$archive_path.xcarchive/Products/Applications" Payload
 # found that too long and ordered it dropped.)
 # Stamped here, before both zips, so the
 # standalone and combined IPAs agree.
-FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).${GITHUB_RUN_NUMBER:-1}"
+FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).${GITHUB_RUN_NUMBER:-1}${VERSION_SUFFIX:-}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 

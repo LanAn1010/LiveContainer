@@ -17,7 +17,7 @@
       "version": "0.0.0",
       "versionDate": "2026-01-01",
       "versionDescription": "占位：由构建流程按当次构建填写。",
-      "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+      "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer-0.0.0.ipa",
       "localizedDescription": "LiveContainer（vaeann 自行构建版）：无需真正安装即可运行 iOS 应用。基于 LiveContainer 开源代码构建，功能与官方版本一致；此源只发布 vaeann 自己构建的版本。",
       "iconURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/AppIcon1024.png",
       "tintColor": "#0784FC",
@@ -83,7 +83,7 @@
           "version": "0.0.0",
           "date": "2026-01-01T00:00:00Z",
           "localizedDescription": "占位：由构建流程按当次构建填写。",
-          "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+          "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer-0.0.0.ipa",
           "size": 0
         }
       ],
@@ -95,7 +95,7 @@
               "version": "0.0.0",
               "date": "2026-01-01T00:00:00Z",
               "localizedDescription": "占位：由构建流程按当次构建填写。",
-              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer.ipa",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer-0.0.0.ipa",
               "size": 0
             }
           ]

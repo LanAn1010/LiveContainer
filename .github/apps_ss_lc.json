@@ -14,10 +14,10 @@
       "bundleIdentifier": "com.kdt.livecontainer",
       "developerName": "vaeann",
       "subtitle": "无需真正安装，就能在 LiveContainer 里运行 iOS 应用！",
-      "version": "3.8.14.312",
+      "version": "0.0.0",
       "versionDate": "2026-12-01T00:00:00Z",
       "versionDescription": "构建自提交 9efe863：当前已发布的二合一版本。",
-      "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+      "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore-0.0.0.ipa",
       "localizedDescription": "LiveContainer 与 SideStore 的二合一版本：无需真正安装，就能在 LiveContainer 里运行 iOS 应用。内置 SideStore，可直接续签和管理应用，支持蜂窝数据刷新。无需越狱，无需电脑。",
       "iconURL": "https://raw.githubusercontent.com/vaeann/LiveContainer/main/screenshots/AppIcon1024.png",
       "tintColor": "#0784FC",
@@ -82,10 +82,10 @@
       },
       "versions": [
         {
-          "version": "3.8.14.312",
+          "version": "0.0.0",
           "date": "2026-12-01T00:00:00Z",
           "localizedDescription": "构建自提交 9efe863：当前已发布的二合一版本。",
-          "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+          "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore-0.0.0.ipa",
           "size": 0
         }
       ],
@@ -97,7 +97,7 @@
               "version": "0.0.0",
               "date": "2026-01-01T00:00:00Z",
               "localizedDescription": "占位：nightly 频道由构建流程按当次构建填写。",
-              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore.ipa",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer+SideStore-0.0.0.ipa",
               "size": 0
             }
           ]
