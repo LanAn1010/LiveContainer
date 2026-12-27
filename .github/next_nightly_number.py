@@ -41,6 +41,9 @@ def fetch_feed(url):
                 return json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, ValueError, UnicodeDecodeError) as error:
             last_error = error
+            # Public feed: a bad token must not break reading it.
+            if "401" in str(error) and "Authorization" in headers:
+                del headers["Authorization"]
             if attempt < 2:
                 time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"could not read published feed {url}: {last_error}")
