@@ -688,6 +688,20 @@ private struct LCGridIconHost: UIViewRepresentable {
             ) { _ in
                 actions.onLaunchSmallWindow(app)
             })
+            // PiP for the already-running window
+            // (Ann 2026-12-26): shown only while the
+            // app runs in multitask and PiP for it is
+            // neither starting nor up — then the item
+            // is absent, not disabled.
+            if let folderName = app.uiSelectedContainer?.folderName,
+               MultitaskDockManager.shared.canStartPiP(uuid: folderName) {
+                rest.append(UIAction(
+                    title: "lc.multitask.startPip".loc,
+                    image: UIImage(systemName: "pip.enter")
+                ) { _ in
+                    MultitaskDockManager.shared.startPiPFromAppPage(uuid: folderName)
+                })
+            }
         }
         rest.append(UIMenu(title: "lc.appBanner.addToHomeScreen".loc,
                            image: UIImage(systemName: "plus.app"),

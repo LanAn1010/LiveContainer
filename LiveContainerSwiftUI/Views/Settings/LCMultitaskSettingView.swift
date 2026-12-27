@@ -47,7 +47,6 @@ struct LCMultitaskSettingView: View {
     // silences every quick-switch tick.
     @AppStorage("LCQuickSwitchHaptics", store: LCUtils.appGroupUserDefault) var quickSwitchHaptics = true
     @State private var showBreathingColorPicker = false
-
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
     var body: some View {

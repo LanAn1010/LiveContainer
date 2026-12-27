@@ -87,6 +87,79 @@ struct LCCellularRenewalWorkflowStepQuery: EntityQuery
     }
 }
 
+// MARK: - 续签模式实体（镜像 SS 侧 CellularRenewalMode）
+//
+// Ann (2026-12-27): 「检查续签模式」返回的三个判断结果。实体必须
+// 声明在主应用 target，理由同上面的步骤实体。id 把三个布尔编码
+// 成三位（要开热点/要开回环/走蜂窝循环），EntityQuery 靠 id 重建，
+// 不新增落盘缓存。属性名与 SS 侧一字不差。
+
+@available(iOS 17.0, *)
+struct LCCellularRenewalMode: AppEntity
+{
+    static var typeDisplayRepresentation: TypeDisplayRepresentation {
+        return "续签模式"
+    }
+
+    static var defaultQuery = LCCellularRenewalModeQuery()
+
+    var id: String {
+        return "mode-\(self.needsHotspot ? 1 : 0)\(self.needsLoopback ? 1 : 0)\(self.usesCellularLoop ? 1 : 0)"
+    }
+
+    @Property(title: "要开热点")
+    var needsHotspot: Bool
+
+    @Property(title: "要开回环")
+    var needsLoopback: Bool
+
+    @Property(title: "走蜂窝循环")
+    var usesCellularLoop: Bool
+
+    var displayRepresentation: DisplayRepresentation {
+        return DisplayRepresentation(title: "续签模式")
+    }
+
+    init(needsHotspot: Bool, needsLoopback: Bool, usesCellularLoop: Bool)
+    {
+        self.needsHotspot = needsHotspot
+        self.needsLoopback = needsLoopback
+        self.usesCellularLoop = usesCellularLoop
+    }
+
+    /// 从 id 的三位编码重建；格式不对回 nil。
+    init?(id: String)
+    {
+        guard id.hasPrefix("mode-") else { return nil }
+        let bits = Array(id.dropFirst(5))
+        guard bits.count == 3, bits.allSatisfy({ $0 == "0" || $0 == "1" }) else { return nil }
+        self.init(needsHotspot: bits[0] == "1", needsLoopback: bits[1] == "1", usesCellularLoop: bits[2] == "1")
+    }
+
+    // 三个结果借现有转发结果的三个布尔字段带回，不改转发协议
+    // （通讯是真机测好的）：cellularEnabled=走蜂窝循环，
+    // finished=要开热点，boolValue=要开回环。SS 真口按同一对应
+    // 写结果纸条，两边注释互相对照。
+    init(result: CellularWorkflowForwardResult)
+    {
+        self.init(needsHotspot: result.finished, needsLoopback: result.boolValue, usesCellularLoop: result.cellularEnabled)
+    }
+}
+
+@available(iOS 17.0, *)
+struct LCCellularRenewalModeQuery: EntityQuery
+{
+    func entities(for identifiers: [LCCellularRenewalMode.ID]) async throws -> [LCCellularRenewalMode]
+    {
+        return identifiers.compactMap { LCCellularRenewalMode(id: $0) }
+    }
+
+    func suggestedEntities() async throws -> [LCCellularRenewalMode]
+    {
+        return []
+    }
+}
+
 // MARK: - 四个代理口（转发到 guest 侧的 SS 真口）
 
 /// 转发超时在 RefreshHandler 里以 domain "SideStore" / code 2 报错。
@@ -112,6 +185,32 @@ struct RequiresCellularRenewalWorkflowIntent: AppIntent
             // 不碰蜂窝开关，也不要把指令挂死。
             if isCellularWorkflowTimeout(error) {
                 return .result(value: false)
+            }
+            throw error
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+struct CheckCellularRenewalModeIntent: AppIntent
+{
+    static var title: LocalizedStringResource = "检查续签模式"
+    static var description = IntentDescription("判断本次续签走哪条路：返回要不要开热点、要不要开回环、走不走蜂窝循环，快捷指令照结果准备。")
+    static var openAppWhenRun = false
+
+    func perform() async throws -> some IntentResult & ReturnsValue<LCCellularRenewalMode>
+    {
+        do {
+            let result = try await performCellularWorkflowIntent(identifier: "CheckCellularRenewalModeIntent", mangledTypeName: "9SideStore30CheckCellularRenewalModeIntentV", continuation: "")
+            let mode = LCCellularRenewalMode(result: result)
+            NSLog("[CellularWorkflow] Mode: 要开热点=%@ 要开回环=%@ 走蜂窝循环=%@", mode.needsHotspot ? "true" : "false", mode.needsLoopback ? "true" : "false", mode.usesCellularLoop ? "true" : "false")
+            return .result(value: mode)
+        } catch {
+            // 超时与检查续签网络同口径降级：回不开热点、不开回环、
+            // 不走蜂窝循环（Wi-Fi 路），不抛错挂死指令。
+            if isCellularWorkflowTimeout(error) {
+                NSLog("[CellularWorkflow] Mode forwarding timed out, degrading to Wi-Fi route")
+                return .result(value: LCCellularRenewalMode(needsHotspot: false, needsLoopback: false, usesCellularLoop: false))
             }
             throw error
         }

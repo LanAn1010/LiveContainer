@@ -222,6 +222,19 @@ final class LCAppBannerViewController: UIViewController, UIContextMenuInteractio
                     await self?.runApp(multitask: true, smallWindow: true)
                 }
             })
+            // PiP for the already-running window
+            // (Ann 2026-12-26), same rule as the
+            // grid's menu: absent while PiP for this
+            // app is starting or already up.
+            if let folderName = model.uiSelectedContainer?.folderName,
+               MultitaskDockManager.shared.canStartPiP(uuid: folderName) {
+                sectionChildren.append(UIAction(
+                    title: "lc.multitask.startPip".loc,
+                    image: UIImage(systemName: "pip.enter")
+                ) { _ in
+                    MultitaskDockManager.shared.startPiPFromAppPage(uuid: folderName)
+                })
+            }
         }
 
         let addToHomeScreenMenu = UIMenu(
