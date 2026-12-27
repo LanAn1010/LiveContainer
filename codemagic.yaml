@@ -15,6 +15,10 @@
 #   不猜号。出包后按 GitHub build.yml 的顺序发布：先传
 #   带版号包，再生成上传 apps_nightly.json、apps_ss_lc.json，
 #   最后 finalize 移 nightly 标签。用户刷新源就能更新。
+#   同提交不重发守卫和 GitHub 版一致：nightly 标签已指向
+#   当前提交说明这份代码发过每夜版，构建直接停下不发，
+#   版号不白涨；查不到标签按没发过处理，不拦首发。
+#   内测版不加这道查，同号重跑是正常用法。
 #
 # 每夜版发布需要 GitHub 令牌：Ann 需在 Codemagic 后台建
 # 环境变量组 github_publish，里面放 GITHUB_TOKEN（对
@@ -109,6 +113,25 @@ workflows:
           echo "GITHUB_SHA=$CM_COMMIT" >> "$CM_ENV"
           echo "commit_sha=$CM_COMMIT" >> "$CM_ENV"
           echo "commit_msg=$(git log -1 --pretty=%s)" >> "$CM_ENV"
+      # 同提交不重发守卫（判据和 GitHub build.yml 一致，
+      # 共用 release_assets.py check-unchanged）：nightly
+      # 标签已指向当前提交 = 这份代码发过每夜版，停下
+      # 不发、版号不涨；标签不存在时 tag_sha 返回 None，
+      # 按没发过继续，不误拦首发。放在编译前，误触发
+      # 时不用白编一遍。停下用非零退出结束构建，日志
+      # 里写明已发过，不是编译失败。
+      - name: Check nightly tag (already published?)
+        script: |
+          set -e
+          python3 -m pip install --user requests
+          export GITHUB_SHA="$CM_COMMIT"
+          export GITHUB_ENV="$CM_ENV"
+          python3 .github/release_assets.py check-unchanged
+          if grep -qx 'SKIP_RELEASE=true' "$CM_ENV"; then
+            echo "Nightly already published for commit $CM_COMMIT; stopping without republishing, version number unchanged."
+            echo "同提交已发过每夜版，停下不重发，版号不涨。要发新每夜版先推新提交。"
+            exit 1
+          fi
       - name: Submodules
         script: |
           git submodule update --init --recursive
@@ -162,7 +185,7 @@ workflows:
           python3 .github/release_assets.py upload-source 1.0 .github/apps_ss_lc.json
       - name: Finalize nightly release
         script: |
-          export RELEASE_BODY="每夜构建，由 Codemagic 备用工作流生成（构建记录 https://codemagic.io/app/$CM_APP_ID/build/$CM_BUILD_ID）。提交 $CM_COMMIT：$(git log -1 --pretty=%s)"
+          export RELEASE_BODY="$(python3 .github/release_notes.py nightly)"
           python3 .github/release_assets.py finalize
     artifacts:
       - LiveContainer.ipa

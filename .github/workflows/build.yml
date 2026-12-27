@@ -194,10 +194,6 @@ jobs:
         if: env.SKIP_RELEASE != 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_BODY: |
-            **提交：** [${{ github.sha }}](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-            **说明：** ${{ github.event.head_commit.message }}
-
-            每夜构建，由 GitHub Actions 自动生成（[构建记录](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }})）。
         run: |
+          export RELEASE_BODY="$(python3 .github/release_notes.py nightly)"
           python3 .github/release_assets.py finalize

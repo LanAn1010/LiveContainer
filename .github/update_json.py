@@ -9,6 +9,8 @@ import zipfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 
+import release_notes
+
 def prepare_description(text):
     text = re.sub('<[^<]+?>', '', text) # Remove HTML tags
     text = re.sub(r'#{1,6}\s?', '', text) # Remove markdown header tags
@@ -332,17 +334,10 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
     version = package["version"]
     version_date = feed_date(nightly_release)
 
-    nightly_link = os.environ.get("NIGHTLY_LINK", "")
     commit_sha = os.environ.get("commit_sha", "")[:7]
     commit_msg = os.environ.get("commit_msg", "").strip()
 
-    description = f"""\
-构建自提交 [{commit_sha}](https://github.com/{repo_url}/commit/{commit_sha}):\
- {commit_msg}
-
-每夜构建，由 GitHub Actions 工作流自动生成（[构建记录]({nightly_link})）。
-"""
-    description = prepare_description(description)
+    description = prepare_description(release_notes.nightly_notes(version))
 
     version_entry = {
         "version": version,
@@ -586,12 +581,7 @@ def regenerate_ss_lc_feed(repo_url, nightly_release):
     version = package["version"]
     version_date = feed_date(nightly_release)
 
-    commit_sha = os.environ.get("commit_sha", "")[:7]
-    commit_msg = os.environ.get("commit_msg", "").strip()
-    if commit_sha:
-        description = f"构建自提交 [{commit_sha}](https://github.com/{repo_url}/commit/{commit_sha})：{commit_msg}"
-    else:
-        description = "Nightly 构建。"
+    description = prepare_description(release_notes.nightly_notes(version))
 
     version_entry = {
         "version": version,
