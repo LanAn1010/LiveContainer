@@ -346,6 +346,14 @@ static const CGFloat LCResizeHandleSize = 44;
 
 - (void)closeWindow {
     _isAppTerminationRequested = true;
+    // Ann (2026-12-27): closing the app must close its
+    // PiP too, or the PiP window stays up black with
+    // its content source dead. existingShared avoids
+    // creating the manager (and its audio session)
+    // just to check.
+    if ([PiPManager.existingShared isPiPWithVC:_appSceneVC]) {
+        [PiPManager.existingShared stopPiP];
+    }
     if([_appSceneVC isAppRunning]) {
         [_appSceneVC terminate];
     } else {
