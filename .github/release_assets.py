@@ -16,12 +16,19 @@ Source feeds are uploaded only after the packages, in separate
 workflow steps, so a feed never points at a package that has not
 been uploaded yet.  The nightly tag moves last of all (finalize),
 so a failed feed step can simply be rerun.
+
+Only the newest three versioned packages of each kind are kept
+(Ann, 2026-12-28); finalize prunes older ones after the feeds
+are live.  A package a non-nightly channel (stable / alpha)
+still points at is kept on top of the three, and any pruning
+failure only warns -- it never fails the publish.
 """
 
 import argparse
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import sys
 import zipfile
@@ -307,6 +314,93 @@ def upload_packages(github, packages, target_sha, release_name, release_body):
     # rerun, leaving the feeds on the old build forever.
 
 
+KEEP_VERSIONED = 3
+
+
+def stale_versioned_assets(asset_names, prefixes, protected=()):
+    """Versioned package names beyond the newest KEEP_VERSIONED per kind.
+
+    Only names shaped exactly ``<prefix>-<numeric version>.ipa``
+    count; fixed names, feeds and logs never match.  Protected
+    names (pointed at by a non-nightly channel) are kept on top
+    of the newest three.
+    """
+    stale = []
+    for prefix in prefixes:
+        pattern = re.compile(
+            rf"^{re.escape(prefix)}-(\d+(?:\.\d+)*)\.ipa$"
+        )
+        versioned = []
+        for name in asset_names:
+            match = pattern.match(name)
+            if match:
+                version = tuple(int(part) for part in match.group(1).split("."))
+                versioned.append((version, name))
+        versioned.sort(reverse=True)
+        stale.extend(
+            name
+            for _version, name in versioned[KEEP_VERSIONED:]
+            if name not in protected
+        )
+    return stale
+
+
+def channel_protected_assets(repo):
+    """Nightly asset names the stable / alpha channels point at.
+
+    The nightly channel only ever lists the current build, so
+    pruning cannot strand it; a promotion, though, may point at
+    a versioned asset inside this release, and that package
+    must survive pruning.  Raises on any fetch failure other
+    than a missing feed, so the caller can skip pruning rather
+    than guess.
+    """
+    protected = set()
+    feeds = (
+        "https://github.com/{repo}/releases/download/nightly/apps_nightly.json",
+        "https://github.com/{repo}/releases/download/1.0/apps_ss_lc.json",
+    )
+    for template in feeds:
+        response = requests.get(template.format(repo=repo), timeout=60)
+        if response.status_code == 404:
+            continue
+        response.raise_for_status()
+        app = response.json()["apps"][0]
+        for channel in app.get("releaseChannels", []):
+            if channel.get("track") == "nightly":
+                continue
+            for entry in channel.get("releases") or []:
+                url = entry.get("downloadURL", "")
+                if "/releases/download/nightly/" in url:
+                    protected.add(url.rsplit("/", 1)[-1].replace("%2B", "+"))
+    return protected
+
+
+def prune_old_versioned(github, release_id):
+    """Delete versioned packages older than the newest three per kind.
+
+    Runs at finalize, after the feeds are live.  Every failure
+    only warns: the publish itself has already succeeded, and
+    the next run prunes again.
+    """
+    try:
+        protected = channel_protected_assets(github.repo)
+        assets = github.list_assets(release_id)
+    except Exception as error:
+        print(f"warning: skipping old-package pruning ({error})",
+              file=sys.stderr)
+        return
+    by_name = {asset["name"]: asset for asset in assets}
+    prefixes = [prefix for _fixed, prefix in PACKAGES]
+    for name in stale_versioned_assets(by_name, prefixes, protected):
+        try:
+            github.delete_asset(by_name[name]["id"])
+            print(f"Pruned old nightly package {name}")
+        except Exception as error:
+            print(f"warning: could not prune {name} ({error})",
+                  file=sys.stderr)
+
+
 def finalize_release(github, target_sha, release_name, release_body):
     """Move the nightly tag and refresh notes, feeds already live."""
     release = github.get_release("nightly")
@@ -315,6 +409,7 @@ def finalize_release(github, target_sha, release_name, release_body):
     github.move_tag("nightly", target_sha)
     github.update_release(release["id"], release_name, release_body)
     print(f"Nightly tag moved to {target_sha}")
+    prune_old_versioned(github, release["id"])
 
 
 def upload_source(github, tag, path):
