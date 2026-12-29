@@ -57,7 +57,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 -m pip install --user requests
+          python3 -m pip install --user --break-system-packages requests
           python3 .github/release_assets.py check-unchanged
       - name: Submodules
         if: env.SKIP_RELEASE != 'true'
