@@ -7,6 +7,7 @@
 #include "PiPManager.h"
 #include "AppSceneViewController.h"
 #include "DecoratedAppSceneViewController.h"
+#import "LCGuestOrientationBridge.h"
 #include "../../LiveContainer/utils.h"
 
 API_AVAILABLE(ios(16.0))
@@ -21,6 +22,7 @@ API_AVAILABLE(ios(16.0))
 // long-press menu hiding its PiP item) must already
 // count the app as in PiP while it is starting.
 @property(nonatomic) BOOL pipStarting;
+@property(nonatomic) CGSize pipPreferredContentSize;
 @end
 
 
@@ -62,6 +64,13 @@ static PiPManager* sharedInstance = nil;
 }
 
 - (void)startPiPWithVC:(AppSceneViewController*)vc {
+    // Capture the guest's current (possibly landscape) size for
+    // the PiP frame before restoring portrait, or PiP starts
+    // with a portrait box and black bars.
+    self.pipPreferredContentSize = vc.view.bounds.size;
+    // PiP must not leave LC landscape or the window temporarily
+    // fullscreen; restore before the PiP content takes over.
+    if (vc.delegate) [[LCGuestOrientationBridge shared] windowWillLeaveStage:(DecoratedAppSceneViewController *)vc.delegate];
     BOOL wasActive = self.pipController.isPictureInPictureActive;
     [self.pipController stopPictureInPicture];
     if(self.displayingVC) {
@@ -88,7 +97,7 @@ static PiPManager* sharedInstance = nil;
         }
         self.displayingVC = vc;
         self.pipVideoCallViewController = [AVPictureInPictureVideoCallViewController new];
-        self.pipVideoCallViewController.preferredContentSize = vc.view.bounds.size;
+        self.pipVideoCallViewController.preferredContentSize = CGSizeEqualToSize(self.pipPreferredContentSize, CGSizeZero) ? vc.view.bounds.size : self.pipPreferredContentSize;
         if(vc.usesHostingControllerAPI) {
             self.pipVideoCallContentView = [[UIView alloc] initWithFrame:self.pipVideoCallViewController.view.bounds];
             //self.pipVideoCallContentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

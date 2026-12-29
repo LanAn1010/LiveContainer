@@ -2495,6 +2495,11 @@ class AppInfoProvider {
                 appRecencyOrder.insert(frontUUID, at: 0)
             }
             frontAppUUID = frontUUID
+            if let frontUUID,
+               let app = apps.first(where: { $0.appUUID == frontUUID }),
+               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController {
+                LCGuestOrientationBridge.shared().windowDidCome(toFront: vc)
+            }
         }
         if hide != statusBarFixApplied,
            LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
@@ -2508,6 +2513,7 @@ class AppInfoProvider {
     @objc public func toggleMaximized(uuid: String) {
         guard let app = apps.first(where: { $0.appUUID == uuid }),
               let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController else { return }
+        LCGuestOrientationBridge.shared().windowDidToggleMaximizedManually(vc)
         vc.maximizeWindow()
     }
 

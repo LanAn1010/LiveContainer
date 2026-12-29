@@ -1,5 +1,13 @@
+#!/bin/sh
+# Any failed step stops packaging. Without this, a failed
+# SideStore download still zipped whatever was lying around
+# and exited 0, so a combined IPA with no (or a stale)
+# SideStore inside could be published as a good build.
+set -eu
+
 # copy lc
 wget https://github.com/LiveContainer/dylibify/releases/download/1.0/dylibify
+test -s dylibify
 chmod +x dylibify
 brew install ldid
 
@@ -7,15 +15,30 @@ brew install ldid
 mv "$archive_path.xcarchive/Products/Applications" Payload
 
 # Fork version stamp (Ann 2026-11-30): four
-# segments — upstream's three, plus the workflow
-# run number alone as the fourth, so every
-# nightly is distinguishable and her own source
-# can spot a newer build. (The first cut packed
-# the build date in front of the number; she
-# found that too long and ordered it dropped.)
+# segments — upstream's three, plus the build
+# number alone as the fourth, so every nightly
+# is distinguishable and her own source can spot
+# a newer build. (The first cut packed the build
+# date in front of the number; she found that
+# too long and ordered it dropped.) The number
+# comes from next_nightly_number.py on both
+# routes (Codemagic feeds it as GITHUB_RUN_NUMBER
+# through $CM_ENV, GitHub Actions as BUILD_NUMBER
+# because the runner's own GITHUB_RUN_NUMBER is
+# its run counter, not the nightly sequence).
+# No number, no package: silently stamping ".1"
+# would collide with nothing and update nobody.
 # Stamped here, before both zips, so the
 # standalone and combined IPAs agree.
-FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).${GITHUB_RUN_NUMBER:-1}${VERSION_SUFFIX:-}"
+BUILD_NUMBER="${BUILD_NUMBER:-${GITHUB_RUN_NUMBER:-}}"
+case "$BUILD_NUMBER" in
+  ''|*[!0-9]*)
+    echo "BUILD_NUMBER/GITHUB_RUN_NUMBER missing or not a number: run .github/next_nightly_number.py first" >&2
+    exit 1
+    ;;
+esac
+FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).${BUILD_NUMBER}${VERSION_SUFFIX:-}"
+echo "LiveContainer version: $FORK_VERSION"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 
@@ -52,11 +75,28 @@ mv ./tmp/SideStoreSupport.framework Payload/LiveContainer.app/Frameworks
 /usr/libexec/PlistBuddy -c "Add :PreferenceSpecifiers:3:Key string LCOpenSideStore" ./Payload/LiveContainer.app/Settings.bundle/Root.plist
 /usr/libexec/PlistBuddy -c "Add :PreferenceSpecifiers:3:DefaultValue bool false" ./Payload/LiveContainer.app/Settings.bundle/Root.plist
 
-# download SideStore
+# download SideStore (rolling fixed-name nightly package;
+# the version actually embedded is read back from its
+# Info.plist below and recorded, so the publish guard can
+# tell "same LC commit, newer SideStore" apart from a plain
+# rerun)
 cd tmp
 wget https://github.com/vaeann/SideStore/releases/download/nightly/SideStore.ipa
+test -s SideStore.ipa
 unzip SideStore.ipa
 cd ..
+test -f ./tmp/Payload/SideStore.app/Info.plist
+test -f ./tmp/Payload/SideStore.app/SideStore
+EMBEDDED_SS_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ./tmp/Payload/SideStore.app/Info.plist)"
+case "$EMBEDDED_SS_VERSION" in
+  [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;;
+  *)
+    echo "Embedded SideStore version looks wrong: $EMBEDDED_SS_VERSION" >&2
+    exit 1
+    ;;
+esac
+echo "Embedded SideStore version: $EMBEDDED_SS_VERSION"
+printf '%s\n' "$EMBEDDED_SS_VERSION" > embedded_ss_version.txt
 
 # SideStore
 mv ./tmp/Payload/SideStore.app ./Payload/LiveContainer.app/Frameworks/SideStoreApp.framework
@@ -86,8 +126,11 @@ mv ./Payload/LiveContainer.app/Frameworks/SideStoreApp.framework/PlugIns/AltWidg
 mv ./Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex/AltWidgetExtension ./Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension
 
 # Sign
-rm -r .zsign_cache
-find payloadlc/Payload -type d -name "_CodeSignature" -exec rm -r {} +
+rm -rf .zsign_cache
+# payloadlc/ has never existed in this layout, so this find
+# has always been a no-op; keep it non-fatal under set -e
+# rather than silently changing what the package contains.
+find payloadlc/Payload -type d -name "_CodeSignature" -exec rm -r {} + || true
 
 ldid -S.github/sidelc/LiveWidgetExtension_adhoc.xml ./Payload/LiveContainer.app/PlugIns/LiveWidgetExtension.appex/LiveWidgetExtension
 
@@ -104,3 +147,6 @@ rm SideStoreTranslator.dylib
 
 # package
 zip -r "$scheme+SideStore.ipa" "Payload" -x "._*" -x ".DS_Store" -x "__MACOSX"
+
+test -s "$scheme.ipa"
+test -s "$scheme+SideStore.ipa"

@@ -273,7 +273,7 @@
         }
         [self updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
             settings.deviceOrientation = UIDevice.currentDevice.orientation;
-            settings.interfaceOrientation = self.view.window.windowScene.interfaceOrientation;
+            settings.interfaceOrientation = self.peerOrientationLocked ? UIInterfaceOrientationPortrait : self.view.window.windowScene.interfaceOrientation;
             CGRect frame = self.view.frame;
             if(!self.usesHostingControllerAPI) {
                 frame.size.width /= self.scaleRatio;

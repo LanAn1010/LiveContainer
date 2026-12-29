@@ -4,6 +4,7 @@
 #import "AppSceneViewController.h"
 #import "UIKitPrivate+MultitaskSupport.h"
 #import "PiPManager.h"
+#import "LCGuestOrientationBridge.h"
 #import "VirtualWindowsHostView.h"
 #import "../../LiveContainer/Localization.h"
 #import "utils.h"
@@ -64,6 +65,7 @@ static const CGFloat LCResizeHandleSize = 44;
     [self setupDecoratedView];
     
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
+    [[LCGuestOrientationBridge shared] registerWindow:self dataUUID:dataUUID];
     
     // 操作栏（Ann 2026-11-22 定，macOS 风）：左边一排——三个
     // 实心红黄绿圆点（关 / 最小化 / 最大化，圆内不放符号）加一
@@ -81,7 +83,7 @@ static const CGFloat LCResizeHandleSize = 44;
     UIButton *minimizeButton = [self trafficLightButtonWithColor:[UIColor colorWithRed:0.996 green:0.737 blue:0.180 alpha:1.0] action:@selector(minimizeWindow)];
     minimizeButton.frame = CGRectMake(36, 0, 36, 36);
     [lightsView addSubview:minimizeButton];
-    self.maximizeButton = [self trafficLightButtonWithColor:[UIColor colorWithRed:0.157 green:0.784 blue:0.251 alpha:1.0] action:@selector(maximizeWindow)];
+    self.maximizeButton = [self trafficLightButtonWithColor:[UIColor colorWithRed:0.157 green:0.784 blue:0.251 alpha:1.0] action:@selector(maximizeWindowManually)];
     self.maximizeButton.frame = CGRectMake(72, 0, 36, 36);
     [lightsView addSubview:self.maximizeButton];
 
@@ -345,6 +347,7 @@ static const CGFloat LCResizeHandleSize = 44;
 }
 
 - (void)closeWindow {
+    [[LCGuestOrientationBridge shared] windowWillLeaveStage:self];
     _isAppTerminationRequested = true;
     // Ann (2026-12-27): closing the app must close its
     // PiP too, or the PiP window stays up black with
@@ -363,6 +366,7 @@ static const CGFloat LCResizeHandleSize = 44;
 
 - (void)minimizeWindow {
     if (self.view.hidden || self.isMinimizing) return;
+    [[LCGuestOrientationBridge shared] windowWillLeaveStage:self];
     self.isMinimizing = YES;
     // iOS 式退场（Ann 2026-11-23 定，和入场对称）：窗口缩回悬浮
     // 坞里——帧飞到坞的方框、圆角收成图标圆角，快到时才淡出。
@@ -412,6 +416,7 @@ static const CGFloat LCResizeHandleSize = 44;
 }
 
 - (void)minimizeWindowPiP {
+    [[LCGuestOrientationBridge shared] windowWillLeaveStage:self];
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.alpha = 0;
     } completion:^(BOOL finished) {
@@ -424,7 +429,9 @@ static const CGFloat LCResizeHandleSize = 44;
     [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
         self.view.hidden = NO;
         self.view.alpha = 1;
-    } completion:nil];
+    } completion:^(BOOL finished) {
+        [[LCGuestOrientationBridge shared] windowDidComeToFront:self];
+    }];
 }
 
 - (void)maximizeWindow {
@@ -475,6 +482,9 @@ static const CGFloat LCResizeHandleSize = 44;
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    // Always restore orientation and drop the bridge entry,
+    // even when the terminated screen stays up after a crash.
+    [[LCGuestOrientationBridge shared] unregisterWindow:self];
     NSNumber *skipStored = [NSUserDefaults.lcSharedDefaults objectForKey:@"LCSkipTerminatedScreen"];
     BOOL skipTerminationScreen = skipStored ? skipStored.boolValue : YES;
     BOOL isManual = _isAppTerminationRequested;
@@ -533,7 +543,7 @@ static const CGFloat LCResizeHandleSize = 44;
 - (void)appSceneVC:(AppSceneViewController*)vc didUpdateFromSettings:(UIMutableApplicationSceneSettings *)baseSettings transitionContext:(id)newContext lifecycleActionType:(uint32_t)actionType {
     [self.appSceneVC updateSettingsWithBlock:^(UIMutableApplicationSceneSettings *settings) {
         settings.userInterfaceStyle = baseSettings.userInterfaceStyle;
-        settings.interfaceOrientation = baseSettings.interfaceOrientation;
+        settings.interfaceOrientation = self.peerOrientationLocked ? UIInterfaceOrientationPortrait : baseSettings.interfaceOrientation;
         settings.deviceOrientation = baseSettings.deviceOrientation;
         settings.foreground = YES;
         
@@ -544,7 +554,7 @@ static const CGFloat LCResizeHandleSize = 44;
         }
         CGRect newFrame = CGRectMake(0, 0, self.view.bounds.size.width, self.view.bounds.size.height - self.navigationBar.frame.size.height/self.scaleRatio);
         
-        if(UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
+        if(!self.peerOrientationLocked && UIInterfaceOrientationIsLandscape(baseSettings.interfaceOrientation)) {
             settings.frame = CGRectMake(0, 0, newFrame.size.height, newFrame.size.width);
         } else {
             settings.frame = CGRectMake(0, 0, newFrame.size.width, newFrame.size.height);
@@ -668,6 +678,7 @@ static const CGFloat LCResizeHandleSize = 44;
     [super touchesBegan:touches withEvent:event];
     // FIXME: how to bring view to front when touching the passthrough view?
     [self.view.superview bringSubviewToFront:self.view];
+    [[LCGuestOrientationBridge shared] windowDidComeToFront:self];
 }
 
 // 是否隐藏窗口栏（操作栏），由独立开关「隐藏操作栏」
@@ -702,6 +713,11 @@ static const CGFloat LCResizeHandleSize = 44;
 // 只会让人以为能点回来。
 - (void)maximizeHandleTapped {
     if (self.cornerMenuActive || self.isMaximized) return;
+    [self maximizeWindowManually];
+}
+
+- (void)maximizeWindowManually {
+    [[LCGuestOrientationBridge shared] windowDidToggleMaximizedManually:self];
     [self maximizeWindow];
 }
 

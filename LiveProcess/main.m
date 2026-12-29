@@ -62,6 +62,8 @@ int LiveProcessMain(int argc, char *argv[]) {
     setenv("LP_HOME_PATH", getenv("HOME"), 1);
     const char *overrideHomePath = [appInfo[@"lcHomePath"] fileSystemRepresentation];
     if(overrideHomePath) setenv("LC_HOME_PATH", overrideHomePath, 1);
+    const char *dataUUID = [appInfo[@"selectedContainer"] UTF8String];
+    if(dataUUID) setenv("LC_DATA_UUID", dataUUID, 1);
     // Pass selected app info to user defaults
     NSUserDefaults *lcUserDefaults = NSUserDefaults.standardUserDefaults;
     [lcUserDefaults setObject:appInfo[@"hostUrlScheme"] forKey:@"hostUrlScheme"];

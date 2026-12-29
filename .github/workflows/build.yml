@@ -1,21 +1,21 @@
 name: Xcode - Build
 
-# Ann (2026-12-17): the nightly release step skips when the
-# nightly tag already points at HEAD (only-when-changed), so
-# republishing with a newer embedded SideStore needs a new
-# commit here, not just a manual dispatch of the same commit.
+# Only-when-changed guard keys on LC commit + embedded
+# SideStore version (release_assets.py check-unchanged): the
+# same commit rebuilt around a newer SideStore republishes,
+# the identical pair skips -- checked before compiling so a
+# no-op dispatch does not burn a macOS build.
 # Ann (2026-12-27): the feeds point at versioned package assets
 # (LiveContainer-<version>.ipa) that are never overwritten;
 # the fixed-name packages are only the rolling manual
 # download.  Packages upload first, then apps_nightly.json,
 # then apps_ss_lc.json, so a feed never points at a package
 # that has not been published yet.
-# Embedded SideStore nightly: 0.7.0.148 (2026-12-25).
 
 on: 
   push:
     branches: [main]
-    paths-ignore: ['codemagic.yaml']
+    paths-ignore: ['codemagic.yaml', '**.md', 'docs/**']
   workflow_dispatch:
     inputs: 
       release__nightly:
@@ -27,6 +27,14 @@ jobs:
   build:
     name: Build using xcodebuild command
     runs-on: xcode-27
+    # Queue, never cancel: cancelling a build whose release
+    # job is already publishing (or letting an older build
+    # finish after a newer one) can downgrade the source.
+    concurrency:
+      group: lc-build-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
     env:
       scheme: LiveContainer
       archive_path: archive
@@ -35,23 +43,42 @@ jobs:
       archive_path: ${{ env.archive_path }}
       artifact: ${{ env.scheme }}.ipa
       artifact2: ${{ env.scheme }}+SideStore.ipa
+      skip: ${{ steps.guard.outputs.skip }}
     steps:
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '27.2'
       - name: Checkout
         uses: actions/checkout@v6
+      # Guard before compiling (publishing runs only; a plain
+      # manual build always builds). Same LC commit + same
+      # embedded SideStore as the published nightly = skip
+      # everything, release job included.
+      - name: Check nightly tag (already published?)
+        id: guard
+        if: inputs.release__nightly || github.event_name == 'push'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -m pip install --user requests
+          python3 .github/release_assets.py check-unchanged
+      - name: Submodules
+        if: env.SKIP_RELEASE != 'true'
+        run: git submodule update --init --recursive
+      - uses: maxim-lobanov/setup-xcode@v1
+        if: env.SKIP_RELEASE != 'true'
         with:
-          submodules: recursive
+          xcode-version: '27.2'
       - name: Inject built-in source address
+        if: env.SKIP_RELEASE != 'true'
         env:
           LC_BUILTIN_SOURCE_URL: ${{ secrets.LC_BUILTIN_SOURCE_URL }}
         run: |
           if [ -n "$LC_BUILTIN_SOURCE_URL" ]; then
             /usr/libexec/PlistBuddy -c "Add :LCBuiltInSourceURL string $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist || \
             /usr/libexec/PlistBuddy -c "Set :LCBuiltInSourceURL $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist
+          else
+            echo "LC_BUILTIN_SOURCE_URL secret not set; build will rely on the runtime fallback"
           fi
       - name: Set Scheme
+        if: env.SKIP_RELEASE != 'true'
         id: scheme
         run: |
           if [ $scheme = default ]
@@ -64,23 +91,27 @@ jobs:
           fi
           echo "scheme=$scheme" >> $GITHUB_OUTPUT
       - name: Set filetype_parameter
+        if: env.SKIP_RELEASE != 'true'
         id: filetype_parameter
         run: |
           filetype_parameter=`ls -A | grep -i \\.xcworkspace\$ && echo workspace || echo project`
           echo "filetype_parameter=$filetype_parameter" >> $GITHUB_OUTPUT
       - name: Set file_to_build
+        if: env.SKIP_RELEASE != 'true'
         id: file_to_build
         run: |
           file_to_build=`ls -A | grep -i \\.xcworkspace\$ || ls -A | grep -i \\.xcodeproj\$`
           file_to_build=`echo $file_to_build | awk '{$1=$1;print}'`
           echo "file_to_build=$file_to_build" >> $GITHUB_OUTPUT
       - name: Archive
+        if: env.SKIP_RELEASE != 'true'
         env:
           scheme: ${{ steps.scheme.outputs.scheme }}
           filetype_parameter: ${{ steps.filetype_parameter.outputs.filetype_parameter }}
           file_to_build: ${{ steps.file_to_build.outputs.file_to_build }}
         run: xcodebuild archive -quiet -archivePath "$archive_path" -scheme "$scheme" -"$filetype_parameter" "$file_to_build" -sdk iphoneos -arch arm64 -configuration Release
       - name: Build Bundled Tweaks
+        if: env.SKIP_RELEASE != 'true'
         run: |
           # CZFKeepAlive (guest keep-alive dylib, ported from
           # LiveContainer-zh) ships base64-encoded inside the app: a
@@ -93,23 +124,49 @@ jobs:
           base64 -i /tmp/CZFKeepAlive.dylib -o "$APP_PATH/CZFKeepAlive.dylib.b64"
           ls -la "$APP_PATH/CZFKeepAlive.dylib.b64"
       - name: Tar Build Artifact
+        if: env.SKIP_RELEASE != 'true'
         run: tar -cvf "$archive_path.xcarchive.tar" "$archive_path.xcarchive"
       - name: Upload a Build Artifact
+        if: env.SKIP_RELEASE != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.archive_path }}.xcarchive.tar
           path: ${{ env.archive_path }}.xcarchive.tar
+      # Same numbering as Codemagic: next after the highest
+      # of both online feeds and the versioned packages
+      # already published. Resolved right before packaging
+      # (not at job start) so a publish that lands while this
+      # job compiles is seen and cannot be collided with.
+      # The runner's own GITHUB_RUN_NUMBER is its run counter
+      # and must not be used as the nightly number.
+      - name: Resolve nightly number
+        if: env.SKIP_RELEASE != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/next_nightly_number.py > /tmp/nightly_number.env
+          cat /tmp/nightly_number.env
+          grep '^BUILD_NUMBER=' /tmp/nightly_number.env >> "$GITHUB_ENV"
       - name: Create IPA
+        if: env.SKIP_RELEASE != 'true'
         run: |
           sh .github/build_github.sh
+      - name: Upload embedded SideStore version
+        if: env.SKIP_RELEASE != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: embedded_ss_version.txt
+          path: embedded_ss_version.txt
 
       - name: Upload a Build Artifact
+        if: env.SKIP_RELEASE != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.scheme }}.ipa
           path: ${{ env.scheme }}.ipa
       
       - name: Upload LiveContainer+SideStore
+        if: env.SKIP_RELEASE != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.scheme }}+SideStore.ipa
@@ -119,12 +176,18 @@ jobs:
     name: Nightly Release
     permissions:
       contents: write
-    if: inputs.release__nightly || github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Publishing only ever happens from main, however the run
+    # was triggered, and only when the build guard did not
+    # already find this exact LC+SideStore pair published.
+    if: needs.build.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (inputs.release__nightly || github.event_name == 'push')
     runs-on: ubuntu-latest
     needs: [build]
+    # Queue behind a running publish instead of cancelling
+    # it halfway; upload-packages additionally refuses a
+    # version older than the online feeds.
     concurrency:
       group: release__nightly
-      cancel-in-progress: true
+      cancel-in-progress: false
 
     steps:
       - name: Checkout
@@ -137,6 +200,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build.outputs.artifact2 }}
+      - name: Download embedded SideStore version
+        uses: actions/download-artifact@v8
+        with:
+          name: embedded_ss_version.txt
+      - name: Record embedded SideStore version
+        run: |
+          echo "EMBEDDED_SS_VERSION=$(cat embedded_ss_version.txt)" >> "$GITHUB_ENV"
       - name: Get Commit Info
         id: commit_info
         run: |
@@ -197,3 +267,9 @@ jobs:
         run: |
           export RELEASE_BODY="$(python3 .github/release_notes.py nightly)"
           python3 .github/release_assets.py finalize
+      - name: Verify published feeds
+        if: env.SKIP_RELEASE != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 .github/release_assets.py verify-published

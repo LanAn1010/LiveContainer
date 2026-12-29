@@ -69,13 +69,20 @@ def build_info(version):
         moment = datetime.strptime(raw, "%Y-%m-%dT%H:%M:%SZ")
     except ValueError:
         moment = datetime.now(timezone.utc)
-    return (
+    info = (
         "## 构建信息\n\n"
         f"构建时间（UTC）：`{moment:%H:%M}`\n"
         f"构建日期（UTC）：`{moment:%Y-%m-%d}`\n"
         f"提交：`{short_commit()}`\n"
         f"版本：`{version}`\n"
     )
+    # Recorded so the same-commit guard can tell "same LC
+    # commit, newer embedded SideStore" from a plain rerun
+    # (release_assets.py parses this exact line back).
+    embedded_ss = os.environ.get("EMBEDDED_SS_VERSION")
+    if embedded_ss:
+        info += f"内嵌 SideStore：`{embedded_ss}`\n"
+    return info
 
 
 def with_updates(body):

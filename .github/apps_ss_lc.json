@@ -101,6 +101,46 @@
               "size": 0
             }
           ]
+        },
+        {
+          "track": "stable",
+          "releases": [
+            {
+              "version": "3.8.16.441",
+              "date": "2026-12-25T10:21:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.16.441。\n\n更新内容：\n- 内嵌 SideStore 更新至 0.7.0.147：GitHub 镜像、本机 Anisette 与本地 VPN 默认关、默认客户端配置可直接登录、宿主刷新兜底、自定义应用 ID 居中弹窗、下载横条美化\n- LiveContainer 新增 GitHub 镜像，源页筛选菜单与分类五类，内置源地址隐藏\n- 六个设置默认开启，修复把手摇晃隐藏切后台后误触\n- 跟进上游 3.8.16 三处修复",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.16.441/LiveContainer%2BSideStore.ipa",
+              "size": 31958478
+            },
+            {
+              "version": "3.8.15.434",
+              "date": "2026-12-23T10:49:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.15.434。\n\n更新内容：\n- 内嵌 SideStore 更新至 0.7.0.134：下载极简版、链接安装失败重试复用已下载包、Anisette 检测优化\n- 源页面与下载体验多处修复",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.15.434/LiveContainer%2BSideStore.ipa",
+              "size": 31816415
+            },
+            {
+              "version": "3.8.15.404",
+              "date": "2026-12-12T08:05:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.15.404。\n\n更新内容：\n- 新增桌面应用图标更换，共十种配色\n- 源详情页新增更新说明与版本历史，支持安装历史版本\n- 下载悬浮框改用自绘进度条，填充与百分比平滑过渡且不再溢出\n- 应用卡片与源卡片长按预览修复：快照颜色、位置与按钮胶囊显示恢复正常，源卡片整卡可长按\n- 侧滑速切横向行程与上下统一，优化冻结判定与震动反馈\n- 模块列表显示签名状态\n- 内嵌 SideStore 更新至 0.7.0.110：设置重构、一支蜂窝回环指令、健康指示四态与真连验证、自动检查更新开关、缓存优化",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.15.404/LiveContainer%2BSideStore.ipa",
+              "size": 32426026
+            },
+            {
+              "version": "3.8.14.364",
+              "date": "2026-12-07T23:51:42Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.14.364。\n\n更新内容：\n- 新增摇一摇隐藏功能：摇动停止后切换把手显隐，并优化震动反馈\n- 新增展开模糊程度调节选项",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.14.364/LiveContainer%2BSideStore.ipa",
+              "size": 24781844
+            },
+            {
+              "version": "3.8.14.359",
+              "date": "2026-12-06T18:45:03Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.14.359。",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.14.359/LiveContainer%2BSideStore.ipa",
+              "size": 24776290
+            }
+          ]
         }
       ]
     }

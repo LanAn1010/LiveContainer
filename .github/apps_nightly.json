@@ -104,11 +104,39 @@
           "track": "stable",
           "releases": [
             {
-              "version": "0.0.0",
-              "date": "2026-01-01T00:00:00Z",
-              "localizedDescription": "占位：stable 货架尚未播种。需先为 LiveContainer 独立版创建一个版本化永久 Release（装入某次构建的 LiveContainer.ipa），再把本条替换为该版本的真实版本号、大小与永久下载链接；在此之前，生成器会按占位规则忽略本货架，发布的源里不会出现假 stable。",
-              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/nightly/LiveContainer.ipa",
-              "size": 0
+              "version": "3.8.16.441",
+              "date": "2026-12-25T10:21:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.16.441。\n\n更新内容：\n- 新增 GitHub 镜像：拉取镜像列表显示最快 5 个供手动选择，点测速逐个实测全部镜像后重选最快 5 个，下载失败自动换下一个并断点续传\n- 源页筛选菜单：软件源、分类、排序收进右上角菜单，分类合并为五类并全部展开，单源时隐藏「全部源」行\n- 内置源地址隐藏\n- 隐藏窗口栏、跳过已终止界面、自动结束画中画、静默切换应用、静默打开网页、默认最大化多任务窗口六个设置默认开启\n- 修复把手摇晃隐藏切后台后误触：切后台停监听，回前台恢复\n- 跟进上游 3.8.16 三处修复",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.16.441/LiveContainer.ipa",
+              "size": 11094506
+            },
+            {
+              "version": "3.8.15.434",
+              "date": "2026-12-23T10:49:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.15.434。\n\n更新内容：\n- 源页面与下载体验多处修复",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.15.434/LiveContainer.ipa",
+              "size": 11037093
+            },
+            {
+              "version": "3.8.15.404",
+              "date": "2026-12-12T08:05:01Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.15.404。\n\n更新内容：\n- 新增桌面应用图标更换，共十种配色\n- 源详情页新增更新说明与版本历史，支持安装历史版本\n- 下载悬浮框改用自绘进度条，填充与百分比平滑过渡且不再溢出\n- 应用卡片与源卡片长按预览修复：快照颜色、位置与按钮胶囊显示恢复正常，源卡片整卡可长按\n- 侧滑速切横向行程与上下统一，优化冻结判定与震动反馈\n- 模块列表显示签名状态",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.15.404/LiveContainer.ipa",
+              "size": 11778224
+            },
+            {
+              "version": "3.8.14.364",
+              "date": "2026-12-07T20:56:02Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.14.364。\n\n更新内容：\n- 新增摇一摇隐藏功能：摇动停止后切换把手显隐，并优化震动反馈\n- 新增展开模糊程度调节选项",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.14.364/LiveContainer.ipa",
+              "size": 5622282
+            },
+            {
+              "version": "3.8.14.359",
+              "date": "2026-12-06T17:25:10Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.14.359。",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.14.359/LiveContainer.ipa",
+              "size": 5614627
             }
           ]
         }

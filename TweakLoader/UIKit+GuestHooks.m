@@ -9,9 +9,12 @@ UIInterfaceOrientation LCOrientationLock = UIInterfaceOrientationUnknown;
 NSMutableArray<NSString*>* LCSupportedUrlSchemes = nil;
 BOOL launchURLProcessed = NO;
 
+static void LCGuestOrientationInstallHooks(void);
+
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
+    if(NSUserDefaults.isLiveProcess) LCGuestOrientationInstallHooks();
     swizzle(UIApplication.class, @selector(_applicationOpenURLAction:payload:origin:), @selector(hook__applicationOpenURLAction:payload:origin:));
     swizzle(UIApplication.class, @selector(_connectUISceneFromFBSScene:transitionContext:), @selector(hook__connectUISceneFromFBSScene:transitionContext:));
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
@@ -779,3 +782,232 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     }
 }
 @end
+
+
+// MARK: - Multitask guest orientation bridge (guest side)
+//
+// Adapted from Gnoix's guest orientation hooks
+// (oilycn/Gnoix LiveProcess/main.m, AGPL-3.0, same license
+// as LiveContainer). A multitask guest has no real screen
+// orientation: every rotation request path is intercepted
+// and translated into an App Group file plus a Darwin
+// notification for the host state machine
+// (LCGuestOrientationBridge), which rotates the host and
+// temporarily fullscreens this window.
+
+static NSString *lcGuestOrientationKey = nil;
+static NSString *lcGuestOrientationDirectory = nil;
+static UIInterfaceOrientation lcGuestLastOrientation = UIInterfaceOrientationUnknown;
+static NSTimeInterval lcGuestLastOrientationTime = 0;
+static BOOL lcGuestOrientationHooksInstalled = NO;
+
+static void LCGuestOrientationReport(UIInterfaceOrientation orientation, NSString *source) {
+    if (orientation == UIInterfaceOrientationPortraitUpsideDown) {
+        orientation = UIInterfaceOrientationPortrait;
+    }
+    if (orientation != UIInterfaceOrientationPortrait &&
+        orientation != UIInterfaceOrientationLandscapeLeft &&
+        orientation != UIInterfaceOrientationLandscapeRight) return;
+    if (!lcGuestOrientationKey.length || !lcGuestOrientationDirectory.length) return;
+    NSTimeInterval now = CFAbsoluteTimeGetCurrent();
+    // Same direction within 0.9s is a duplicate (Gnoix).
+    if (orientation == lcGuestLastOrientation && now - lcGuestLastOrientationTime < 0.9) return;
+    lcGuestLastOrientation = orientation;
+    lcGuestLastOrientationTime = now;
+    [NSFileManager.defaultManager createDirectoryAtPath:lcGuestOrientationDirectory
+                            withIntermediateDirectories:YES attributes:nil error:nil];
+    NSDictionary *dict = @{@"orientation": @(orientation),
+                           @"timestamp": @(now),
+                           @"source": source ?: @"guest"};
+    NSString *path = [lcGuestOrientationDirectory stringByAppendingPathComponent:
+                      [lcGuestOrientationKey stringByAppendingString:@".orientation"]];
+    if (![dict writeToFile:path atomically:YES]) return;
+    NSString *name = [@"com.kdt.livecontainer.multitask.orientation."
+                      stringByAppendingString:lcGuestOrientationKey];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                         (__bridge CFStringRef)name, NULL, NULL, true);
+}
+
+static BOOL LCGuestOrientationIsSystemOverlay(UIViewController *vc) {
+    NSString *name = NSStringFromClass(vc.class);
+    for (NSString *fragment in @[@"UIAlertController", @"_UIAlert", @"UIInputWindowController",
+                                 @"UIKeyboard", @"UISystemInputAssistant", @"_UIContextMenu",
+                                 @"UIActivityViewController", @"UIDocumentPicker",
+                                 @"UISystemAlert", @"UITextEffectsWindow"]) {
+        if ([name containsString:fragment]) return YES;
+    }
+    return NO;
+}
+
+static UIWindow *LCGuestOrientationBestWindow(void) {
+    UIWindow *best = nil;
+    CGFloat bestScore = 0;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden || window.alpha < 0.05) continue;
+            CGSize size = window.bounds.size;
+            if (size.width < 40 || size.height < 40) continue;
+            CGFloat score = size.width * size.height;
+            if (fabs(window.windowLevel) > 1) score *= 0.35;
+            if (score > bestScore) { bestScore = score; best = window; }
+        }
+    }
+    return best;
+}
+
+static UIViewController *LCGuestOrientationTopViewController(UIViewController *hint) {
+    // Judge by the presented-chain top only: a hint can be a
+    // portrait child controller inside a landscape player (or
+    // the reverse) and must not speak for the whole guest.
+    UIViewController *vc = LCGuestOrientationBestWindow().rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    if (!vc || LCGuestOrientationIsSystemOverlay(vc)) return nil;
+    return vc;
+}
+
+static void LCGuestOrientationHandleMask(UIInterfaceOrientationMask mask, NSString *source) {
+    if (mask == 0) return;
+    BOOL hasLandscape = (mask & UIInterfaceOrientationMaskLandscape) != 0;
+    BOOL hasPortrait = (mask & (UIInterfaceOrientationMaskPortrait |
+                                UIInterfaceOrientationMaskPortraitUpsideDown)) != 0;
+    if (hasLandscape && !hasPortrait) {
+        UIInterfaceOrientation side = (mask & UIInterfaceOrientationMaskLandscapeRight)
+            ? UIInterfaceOrientationLandscapeRight : UIInterfaceOrientationLandscapeLeft;
+        LCGuestOrientationReport(side, source);
+        return;
+    }
+    // Only take portrait back after a landscape report, and only
+    // on an explicit signal: a pure-portrait mask, or dismiss /
+    // requestGeometry. A mixed root container refreshing must not
+    // knock a fullscreen landscape video back to portrait.
+    if (!UIInterfaceOrientationIsLandscape(lcGuestLastOrientation)) return;
+    // Only a pure-portrait top controller takes landscape back.
+    // Mixed masks (dismiss back to a player, requestGeometry
+    // .all, a portrait sheet over video) must not exit.
+    BOOL explicit = (hasPortrait && !hasLandscape);
+    if (explicit) LCGuestOrientationReport(UIInterfaceOrientationPortrait, source);
+}
+
+static void LCGuestOrientationEvaluateLater(UIViewController *hint, NSString *source, NSTimeInterval delay) {
+    __weak UIViewController *weakHint = hint;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIViewController *vc = LCGuestOrientationTopViewController(weakHint);
+        if (vc) LCGuestOrientationHandleMask(vc.supportedInterfaceOrientations, source);
+    });
+}
+
+@interface UIViewController (LCGuestOrientationHook)
+@end
+@implementation UIViewController (LCGuestOrientationHook)
+- (void)lc_setNeedsUpdateOfSupportedInterfaceOrientations {
+    [self lc_setNeedsUpdateOfSupportedInterfaceOrientations];
+    LCGuestOrientationEvaluateLater(self, @"setNeedsUpdate", 0.02);
+}
+- (void)lc_presentViewController:(UIViewController *)vc animated:(BOOL)animated completion:(void (^)(void))completion {
+    [self lc_presentViewController:vc animated:animated completion:^{
+        if (completion) completion();
+        LCGuestOrientationEvaluateLater(vc ?: self, @"present", 0.04);
+    }];
+}
+- (void)lc_dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion {
+    [self lc_dismissViewControllerAnimated:animated completion:^{
+        if (completion) completion();
+        LCGuestOrientationEvaluateLater(nil, @"dismiss", 0.06);
+    }];
+}
++ (void)lc_attemptRotationToDeviceOrientation {
+    [self lc_attemptRotationToDeviceOrientation];
+    LCGuestOrientationEvaluateLater(nil, @"attemptRotation", 0.04);
+}
+@end
+
+@interface UIWindowScene (LCGuestOrientationHook)
+@end
+@implementation UIWindowScene (LCGuestOrientationHook)
+- (void)lc_requestGeometryUpdateWithPreferences:(id)preferences errorHandler:(void (^)(NSError *))errorHandler {
+    UIInterfaceOrientationMask mask = 0;
+    if ([preferences respondsToSelector:@selector(interfaceOrientations)]) {
+        mask = [preferences interfaceOrientations];
+    }
+    [self lc_requestGeometryUpdateWithPreferences:preferences errorHandler:errorHandler];
+    LCGuestOrientationHandleMask(mask, @"requestGeometry");
+}
+@end
+
+@interface UIDevice (LCGuestOrientationHook)
+@end
+@implementation UIDevice (LCGuestOrientationHook)
+- (void)lc_setValue:(id)value forKey:(NSString *)key {
+    if ([key isEqualToString:@"orientation"] && [value respondsToSelector:@selector(integerValue)]) {
+        LCGuestOrientationReport([value integerValue], @"UIDevice.setValue");
+    }
+    [self lc_setValue:value forKey:key];
+}
+- (void)lc_setOrientation:(UIInterfaceOrientation)orientation {
+    LCGuestOrientationReport(orientation, @"UIDevice.setOrientation");
+    [self lc_setOrientation:orientation];
+}
+- (void)lc_setOrientation:(UIInterfaceOrientation)orientation animated:(BOOL)animated {
+    LCGuestOrientationReport(orientation, @"UIDevice.setOrientationAnimated");
+    [self lc_setOrientation:orientation animated:animated];
+}
+@end
+
+@interface UIApplication (LCGuestOrientationHook)
+@end
+@implementation UIApplication (LCGuestOrientationHook)
+- (void)lc_setStatusBarOrientation:(UIInterfaceOrientation)orientation animated:(BOOL)animated {
+    LCGuestOrientationReport(orientation, @"UIApplication.statusBarOrientation");
+    [self lc_setStatusBarOrientation:orientation animated:animated];
+}
+@end
+
+static void LCGuestOrientationInstallHooks(void) {
+    if (lcGuestOrientationHooksInstalled) return;
+    const char *dataUUID = getenv("LC_DATA_UUID");
+    NSString *key = dataUUID ? @(dataUUID) : NSUserDefaults.guestAppInfo[@"LCDataUUID"];
+    NSString *groupPath = NSUserDefaults.lcAppGroupPath;
+    if (!key.length || !groupPath.length) return;
+    lcGuestOrientationKey = [key stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    lcGuestOrientationDirectory = [[groupPath stringByAppendingPathComponent:@"LiveContainer"]
+                                   stringByAppendingPathComponent:@"MultitaskControl"];
+    [NSFileManager.defaultManager createDirectoryAtPath:lcGuestOrientationDirectory
+                            withIntermediateDirectories:YES attributes:nil error:nil];
+
+    if ([UIViewController instancesRespondToSelector:@selector(setNeedsUpdateOfSupportedInterfaceOrientations)]) {
+        swizzle(UIViewController.class, @selector(setNeedsUpdateOfSupportedInterfaceOrientations),
+                @selector(lc_setNeedsUpdateOfSupportedInterfaceOrientations));
+    }
+    swizzle(UIViewController.class, @selector(presentViewController:animated:completion:),
+            @selector(lc_presentViewController:animated:completion:));
+    swizzle(UIViewController.class, @selector(dismissViewControllerAnimated:completion:),
+            @selector(lc_dismissViewControllerAnimated:animated:completion:));
+    swizzleClassMethod(UIViewController.class, @selector(attemptRotationToDeviceOrientation),
+                       @selector(lc_attemptRotationToDeviceOrientation));
+    if ([UIWindowScene instancesRespondToSelector:@selector(requestGeometryUpdateWithPreferences:errorHandler:)]) {
+        swizzle(UIWindowScene.class, @selector(requestGeometryUpdateWithPreferences:errorHandler:),
+                @selector(lc_requestGeometryUpdateWithPreferences:errorHandler:));
+    }
+    // Legacy paths: only swizzle when the (private) selector exists.
+    // setValue:forKey: is inherited from NSObject; add it to
+    // UIDevice first so the exchange cannot affect every object.
+    Method inherited = class_getInstanceMethod(UIDevice.class, @selector(setValue:forKey:));
+    class_addMethod(UIDevice.class, @selector(setValue:forKey:),
+                    method_getImplementation(inherited), method_getTypeEncoding(inherited));
+    swizzle(UIDevice.class, @selector(setValue:forKey:), @selector(lc_setValue:forKey:));
+    if ([UIDevice instancesRespondToSelector:NSSelectorFromString(@"setOrientation:")]) {
+        swizzle(UIDevice.class, NSSelectorFromString(@"setOrientation:"), @selector(lc_setOrientation:));
+    }
+    if ([UIDevice instancesRespondToSelector:NSSelectorFromString(@"setOrientation:animated:")]) {
+        swizzle(UIDevice.class, NSSelectorFromString(@"setOrientation:animated:"),
+                @selector(lc_setOrientation:animated:));
+    }
+    if ([UIApplication instancesRespondToSelector:@selector(setStatusBarOrientation:animated:)]) {
+        swizzle(UIApplication.class, @selector(setStatusBarOrientation:animated:),
+                @selector(lc_setStatusBarOrientation:animated:));
+    }
+    lcGuestOrientationHooksInstalled = YES;
+    NSLog(@"[GuestOrientation] hooks installed for %@", lcGuestOrientationKey);
+}

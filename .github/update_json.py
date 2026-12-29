@@ -168,6 +168,24 @@ def assert_channels_preserved(previous_app, new_channels, label):
             f"{sorted(lost)}; refusing to publish it"
         )
 
+def assert_stable_present(channels, label):
+    """Stop if the regenerated feed would ship without stable.
+
+    The stable channel normally carries over from the online
+    feed, with the committed template's stable seed as the
+    fallback if the online feed ever loses it.  If neither has
+    a real stable entry, publishing would silently drop the
+    formal release from the source, so refuse instead.
+    """
+    tracks = real_channel_tracks({"releaseChannels": channels})
+    if "stable" not in tracks:
+        raise RuntimeError(
+            f"Regenerated {label} feed has no real stable channel "
+            "(online feed and repo template seed both missing it); "
+            "refusing to publish without the formal release"
+        )
+
+
 def fetch_latest_release(repo_url, is_nightly: bool):
     # The nightly release is old; as stable releases accumulate
     # it falls off the first page of the release list, so look
@@ -204,109 +222,6 @@ def fetch_latest_release(repo_url, is_nightly: bool):
         print(f"Error fetching releases: {e}")
         raise
 
-def get_file_size(url):
-    try:
-        response = requests.head(url)
-        response.raise_for_status()
-        return int(response.headers.get('Content-Length', 0))
-    except requests.RequestException as e:
-        print(f"Error getting file size: {e}")
-        return 194586
-
-def update_json_file_release(repo_url, json_file, latest_release):
-    if isinstance(latest_release, list) and latest_release:
-        latest_release = latest_release[0]
-    else:
-        print("Error getting latest release")
-        return
-
-    try:
-        apps_json_url = f"https://github.com/{repo_url}/releases/download/1.0/apps.json"
-        response = requests.get(apps_json_url)
-        response.raise_for_status()
-        data = response.json()
-    except json.JSONDecodeError as e:
-        print(f"Error reading JSON file: {e}")
-        data = {"apps": []}
-        raise
-
-    app = data["apps"][0]
-
-    with open("LiveContainer/Info.plist", 'rb') as infile:
-        info_plist = plistlib.load(infile)
-    full_version = info_plist["CFBundleVersion"]
-
-    tag = latest_release["tag_name"]
-    version = re.search(r"(\d+\.\d+\.\d+)", full_version).group(1)
-    version_date = latest_release["published_at"]
-    date_obj = datetime.strptime(version_date, "%Y-%m-%dT%H:%M:%SZ")
-
-    description = latest_release["body"]
-    description = prepare_description(description)
-
-    assets = latest_release.get("assets", [])
-    download_url = None
-    size = None
-    for asset in assets:
-        if asset["name"] == f"LiveContainer.ipa":
-            download_url = asset["browser_download_url"]
-            size = asset["size"]
-            break
-
-    if download_url is None or size is None:
-        print("Error: IPA file not found in release assets.")
-        return
-
-    version_entry = {
-        "version": version,
-        "date": version_date,
-        "localizedDescription": description,
-        "downloadURL": download_url,
-        "size": size
-    }
-
-    duplicate_entries = [item for item in app["versions"] if item["version"] == version]
-    if duplicate_entries:
-        app["versions"].remove(duplicate_entries[0])
-
-    app["versions"].insert(0, version_entry)
-
-    app.update({
-        "version": version,
-        "versionDate": version_date,
-        "versionDescription": description,
-        "downloadURL": download_url,
-        "size": size
-    })
-
-    if "news" not in data:
-        data["news"] = []
-
-    news_identifier = f"release-{full_version}"
-    date_string = date_obj.strftime("%d/%m/%y")
-    news_entry = {
-        "appID": "com.kdt.livecontainer",
-        "caption": f"Update of LiveContainer just got released!",
-        "date": latest_release["published_at"],
-        "identifier": news_identifier,
-        "imageURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/release.png",
-        "notify": True,
-        "tintColor": "#0784FC",
-        "title": f"{full_version} - LiveContainer  {date_string}",
-        "url": f"https://github.com/LiveContainer/LiveContainer/releases/tag/{tag}"
-    }
-
-    news_entry_exists = any(item["identifier"] == news_identifier for item in data["news"])
-    if not news_entry_exists:
-        data["news"].append(news_entry)
-
-    try:
-        with open(json_file, "w") as file:
-            json.dump(data, file, indent=2)
-        print("JSON file updated successfully.")
-    except IOError as e:
-        print(f"Error writing to JSON file: {e}")
-        raise
 
 def update_json_file_nightly(repo_url, json_file, nightly_release):
     if isinstance(nightly_release, list) and nightly_release:
@@ -382,6 +297,7 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
         previous_app, app
     )
     assert_channels_preserved(previous_app, app["releaseChannels"], "nightly")
+    assert_stable_present(app["releaseChannels"], "nightly")
 
     data["news"] = []
 
@@ -393,124 +309,14 @@ def update_json_file_nightly(repo_url, json_file, nightly_release):
         print(f"Error writing to JSON file: {e}")
         raise
 
-def update_json_file_release_ss_lc(repo_url, json_file, latest_release, is_nightly: bool):
-    if isinstance(latest_release, list) and latest_release:
-        latest_release = latest_release[0]
-    else:
-        print("Error getting latest release")
-        return
-
-    try:
-        apps_json_url = f"https://github.com/{repo_url}/releases/download/1.0/apps_ss_lc.json"
-        response = requests.get(apps_json_url)
-        response.raise_for_status()
-        data = response.json()
-    except json.JSONDecodeError as e:
-        print(f"Error reading JSON file: {e}")
-        data = {"apps": []}
-        raise
-
-    app = data["apps"][0]
-
-    with open("LiveContainer/Info.plist", 'rb') as infile:
-        info_plist = plistlib.load(infile)
-    full_version = info_plist["CFBundleVersion"]
-
-    tag = latest_release["tag_name"]
-    version = re.search(r"(\d+\.\d+\.\d+)", full_version).group(1)
-    version_date = latest_release["published_at"]
-    date_obj = datetime.strptime(version_date, "%Y-%m-%dT%H:%M:%SZ")
-
-    commit_sha = os.environ.get("commit_sha", "")[:7]
-    commit_msg = os.environ.get("commit_msg", "").strip()
-
-    description = f"""\
-Nightly build from [{commit_sha}](https://github.com/LiveContainer/LiveContainer/commit/{commit_sha}):\
- {commit_msg}
-    """
-    assets = latest_release.get("assets", [])
-    download_url = None
-    size = None
-    for asset in assets:
-        if asset["name"] == f"LiveContainer+SideStore.ipa":
-            download_url = asset["browser_download_url"]
-            size = asset["size"]
-            break
-
-    if download_url is None or size is None:
-        print("Error: IPA file not found in release assets.")
-        return
-
-    version_entry = {
-        "version": version,
-        "date": version_date,
-        "localizedDescription": description,
-        "downloadURL": download_url,
-        "size": size
-    }
-
-    if not is_nightly:
-        duplicate_entries = [item for item in app["versions"] if item["version"] == version]
-        if duplicate_entries:
-            app["versions"].remove(duplicate_entries[0])
-
-        app["versions"].insert(0, version_entry)
-
-        app.update({
-            "version": version,
-            "versionDate": version_date,
-            "versionDescription": description,
-            "downloadURL": download_url,
-            "size": size
-        })
-        channels = app['releaseChannels']
-        for channel in channels:
-            if channel['track'] != 'stable':
-                continue
-            channel['releases'] = app["versions"]
-
-
-        if "news" not in data:
-            data["news"] = []
-
-        news_identifier = f"release-{full_version}"
-        date_string = date_obj.strftime("%d/%m/%y")
-        news_entry = {
-            "appID": "com.kdt.livecontainer",
-            "caption": f"Update of LiveContainer just got released!",
-            "date": latest_release["published_at"],
-            "identifier": news_identifier,
-            "imageURL": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/screenshots/release.png",
-            "notify": True,
-            "tintColor": "#0784FC",
-            "title": f"{full_version} - LiveContainer  {date_string}",
-            "url": f"https://github.com/LiveContainer/LiveContainer/releases/tag/{tag}"
-        }
-
-        news_entry_exists = any(item["identifier"] == news_identifier for item in data["news"])
-        if not news_entry_exists:
-            data["news"].append(news_entry)
-    else:
-        channels = app['releaseChannels']
-        for channel in channels:
-            if channel['track'] != 'nightly':
-                continue
-            channel['releases'] = [version_entry]
-    try:
-        with open(json_file, "w") as file:
-            json.dump(data, file, indent=2)
-        print("JSON file updated successfully.")
-    except IOError as e:
-        print(f"Error writing to JSON file: {e}")
-        raise
-
 
 def preserved_channels(previous_app, template_app):
     """Pick the non-nightly channels that survive a regeneration.
 
     The previously published feed is the live truth and wins; the
-    committed template only seeds the first channeled build
-    (previous feed 404). A stable entry whose
+    committed template carries a stable seed (snapshot of the
+    formal release) that only takes over if the online feed
+    loses the channel. A stable entry whose
     downloadURL still points into the rolling nightly release is
     a leftover mirror from before the channels were separated,
     not a promotion, and is ignored: a real promotion always
@@ -613,6 +419,7 @@ def regenerate_ss_lc_feed(repo_url, nightly_release):
         previous_app, app
     )
     assert_channels_preserved(previous_app, app["releaseChannels"], "combo")
+    assert_stable_present(app["releaseChannels"], "combo")
 
     data["news"] = []
 
@@ -626,28 +433,27 @@ def main():
     # the old hardcoded value made her builds mirror upstream's
     # releases and feed instead of her own.
     repo_url = os.environ.get("GITHUB_REPOSITORY", "LiveContainer/LiveContainer")
-    is_nightly = "NIGHTLY_LINK" in os.environ
 
-    try:
-        if os.environ.get("SS_LC_ONLY"):
-            fetched_data_latest = fetch_latest_release(repo_url, True)
-            regenerate_ss_lc_feed(repo_url, fetched_data_latest)
-            return
-
-        fetched_data_latest = fetch_latest_release(repo_url, is_nightly)
-        if is_nightly:
-            json_file = "./.github/apps_nightly.json"
-            update_json_file_nightly(repo_url, json_file, fetched_data_latest)
-            # apps_ss_lc.json is intentionally NOT touched here:
-            # it is regenerated after the nightly release step
-            # (SS_LC_ONLY=1) so it describes the current build.
-        else:
-            json_file = "./.github/apps.json"
-            update_json_file_release(repo_url, json_file, fetched_data_latest)
-            update_json_file_release_ss_lc(repo_url, "./.github/apps_ss_lc.json", fetched_data_latest, False)
-    except Exception as e:
-        print(f"An error occurred: {e}")
-        raise
+    # Only the two nightly routes remain.  The old release route
+    # (update_source.yml) wrote three-segment versions over
+    # apps.json / apps_ss_lc.json and could erase the stable
+    # channel history; it is gone, and running this script
+    # without a nightly marker now stops instead of guessing.
+    if os.environ.get("SS_LC_ONLY"):
+        regenerate_ss_lc_feed(repo_url, fetch_latest_release(repo_url, True))
+    elif "NIGHTLY_LINK" in os.environ:
+        update_json_file_nightly(
+            repo_url, "./.github/apps_nightly.json",
+            fetch_latest_release(repo_url, True),
+        )
+        # apps_ss_lc.json is intentionally NOT touched here:
+        # it is regenerated after the nightly release step
+        # (SS_LC_ONLY=1) so it describes the current build.
+    else:
+        raise RuntimeError(
+            "Set NIGHTLY_LINK (apps_nightly.json) or SS_LC_ONLY=1 "
+            "(apps_ss_lc.json); the old release source writer is retired"
+        )
 
 if __name__ == "__main__":
     main()

@@ -8,7 +8,10 @@
 #   构建前读线上源当前每夜版号加一。每次内测都是同一个号，
 #   只有每夜版发布、源更新后才涨，版号不会越测越大。
 #   只出包、不发布，包从 Codemagic 下载回来真机测，
-#   公开每夜版和源都不受影响，不需要令牌。
+#   公开每夜版和源都不受影响。内测同样挂 github_publish
+#   组取 LC_BUILTIN_SOURCE_URL：后台填了就注入内置源地址，
+#   没填就用代码里的兜底地址，照常构建，令牌本身内测
+#   不用。产物文件名带提交短号，免得同号包分不清。
 # - ios-nightly 每夜版：版号干净。构建前读线上源
 #   apps_ss_lc.json 当前每夜版号加一作构建号，不手改号，
 #   和 GitHub 每夜版共用一套版号序列；读源失败直接停，
@@ -22,16 +25,22 @@
 #
 # 每夜版发布需要 GitHub 令牌：Ann 需在 Codemagic 后台建
 # 环境变量组 github_publish，里面放 GITHUB_TOKEN（对
-# vaeann/LiveContainer 有 contents 写权限），可选再放
-# LC_BUILTIN_SOURCE_URL（内置源地址，和 GitHub secret 同值）。
-# 令牌只存后台，绝不写进这个文件。内测版不用这个组。
+# vaeann/LiveContainer 有 contents 写权限）。可选再放
+# LC_BUILTIN_SOURCE_URL（内置源地址，和 GitHub secret 同值）：
+# 填了注入，没填用代码兜底地址，两个平台都照常构建。
+# 令牌只存后台，绝不写进这个文件。
 #
 # 共同点：
 # - 没有 triggering: 一节 —— push 不会自动跑，只能手动触发。
 # - Xcode 钉 27.2，和 GitHub 一致；不用苹果证书，签名 ldid。
 # - 二合一内嵌的 SideStore 由 build_github.sh 构建时从
 #   vaeann/SideStore 的 nightly 现场下载固定名 SideStore.ipa，
-#   即 SS 最新每夜包。所以顺序 SS 先出包进 nightly，再编 LC。
+#   即 SS 最新每夜包，下载后读回真实版号打印并记录。
+#   所以顺序 SS 先出包进 nightly，再编 LC。同提交守卫
+#   认 LC 提交加内嵌 SS 版号：SS 更新了同提交可重发。
+# - 每夜版只许从 main 分支发，选错分支直接停。Codemagic
+#   没有排队设置，两条每夜不要同时开；真撞上，发布步的
+#   版号不降级守卫会拦住旧的那条。
 # - Archive 不用 xcpretty（Codemagic 没预装），tee 到日志；
 #   缓存没接，冷构建。
 # - 用备用期间 GitHub 自动触发保持关闭，免得推代码烧号。
@@ -43,6 +52,10 @@ workflows:
     max_build_duration: 60
     environment:
       xcode: 27.2
+      groups:
+        # 只为取 LC_BUILTIN_SOURCE_URL 注入内置源地址，
+        # 和每夜版同号同内容；令牌内测不用。
+        - github_publish
       vars:
         scheme: LiveContainer
         archive_path: archive
@@ -57,6 +70,15 @@ workflows:
       - name: Submodules
         script: |
           git submodule update --init --recursive
+      - name: Inject built-in source address
+        script: |
+          set -e
+          if [ -n "$LC_BUILTIN_SOURCE_URL" ]; then
+            /usr/libexec/PlistBuddy -c "Add :LCBuiltInSourceURL string $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist || \
+            /usr/libexec/PlistBuddy -c "Set :LCBuiltInSourceURL $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist
+          else
+            echo "LC_BUILTIN_SOURCE_URL not set in github_publish group; build will rely on the runtime fallback"
+          fi
       - name: Archive
         script: |
           set -o pipefail
@@ -72,10 +94,18 @@ workflows:
           tar -cvf "$archive_path.xcarchive.tar" "$archive_path.xcarchive"
       - name: Create IPA
         script: |
+          set -e
           sh .github/build_github.sh
+          SHORT=$(printf '%s' "$CM_COMMIT" | cut -c1-7)
+          cp LiveContainer.ipa "LiveContainer-$SHORT.ipa"
+          cp "LiveContainer+SideStore.ipa" "LiveContainer+SideStore-$SHORT.ipa"
+          ls -la ./*.ipa embedded_ss_version.txt
     artifacts:
       - LiveContainer.ipa
       - LiveContainer+SideStore.ipa
+      - LiveContainer-*.ipa
+      - LiveContainer+SideStore-*.ipa
+      - embedded_ss_version.txt
       - archive.xcarchive.tar
       - archive.log
 
@@ -98,17 +128,37 @@ workflows:
       - name: Resolve nightly number
         script: |
           set -e
+          if [ "$CM_BRANCH" != "main" ]; then
+            echo "Nightly publish only from main, current branch: $CM_BRANCH" >&2
+            exit 1
+          fi
           if [ -z "$GITHUB_TOKEN" ]; then
             echo "GITHUB_TOKEN missing: create the github_publish group in Codemagic first"
             exit 1
           fi
-          CODE=$(curl -s -o /dev/null -w '%{http_code}' \
-            -H "Authorization: Bearer $GITHUB_TOKEN" \
-            https://api.github.com/repos/vaeann/LiveContainer)
-          if [ "$CODE" != "200" ]; then
-            echo "GITHUB_TOKEN rejected by GitHub (HTTP $CODE): regenerate a token with Contents read/write on vaeann/SideStore and vaeann/LiveContainer." >&2
+          # Verify write access, not just readability: the
+          # repo object reports the token's permissions.
+          # push=false means the publish would fail at upload
+          # time, so stop before compiling. If GitHub returns
+          # no permissions object, warn and let the publish
+          # step be the judge.
+          curl -fsS -H "Authorization: Bearer $GITHUB_TOKEN" \
+            https://api.github.com/repos/vaeann/LiveContainer \
+            -o /tmp/lc_repo.json || {
+            echo "GITHUB_TOKEN rejected by GitHub: regenerate a token with Contents read/write on vaeann/LiveContainer (and vaeann/SideStore for its workflow)." >&2
             exit 1
-          fi
+          }
+          python3 - <<'PYEOF'
+          import json, sys
+          perms = json.load(open('/tmp/lc_repo.json')).get('permissions')
+          if perms is None:
+              print('warning: GitHub returned no token permissions; write access unverified')
+          elif not perms.get('push'):
+              print('GITHUB_TOKEN has no write (push) access to vaeann/LiveContainer: check Contents read/write in the token settings', file=sys.stderr)
+              sys.exit(1)
+          else:
+              print('GITHUB_TOKEN write access verified')
+          PYEOF
           python3 .github/next_nightly_number.py >> "$CM_ENV"
           echo "GITHUB_SHA=$CM_COMMIT" >> "$CM_ENV"
           echo "commit_sha=$CM_COMMIT" >> "$CM_ENV"
@@ -137,9 +187,12 @@ workflows:
           git submodule update --init --recursive
       - name: Inject built-in source address
         script: |
+          set -e
           if [ -n "$LC_BUILTIN_SOURCE_URL" ]; then
             /usr/libexec/PlistBuddy -c "Add :LCBuiltInSourceURL string $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist || \
             /usr/libexec/PlistBuddy -c "Set :LCBuiltInSourceURL $LC_BUILTIN_SOURCE_URL" LiveContainer/Info.plist
+          else
+            echo "LC_BUILTIN_SOURCE_URL not set in github_publish group; build will rely on the runtime fallback"
           fi
       - name: Archive
         script: |
@@ -156,7 +209,9 @@ workflows:
           tar -cvf "$archive_path.xcarchive.tar" "$archive_path.xcarchive"
       - name: Create IPA
         script: |
+          set -e
           sh .github/build_github.sh
+          echo "EMBEDDED_SS_VERSION=$(cat embedded_ss_version.txt)" >> "$CM_ENV"
       # 发布顺序和 GitHub build.yml 一致：包 -> apps_nightly
       # -> apps_ss_lc -> finalize 移标签，源永不指向没传的包。
       - name: Install publish dependencies
@@ -187,8 +242,14 @@ workflows:
         script: |
           export RELEASE_BODY="$(python3 .github/release_notes.py nightly)"
           python3 .github/release_assets.py finalize
+      # 发布后回读两份线上源核对版号/包名/大小/校验和/
+      # 正式版频道，CDN 缓存旧源时自动重试几分钟。
+      - name: Verify published feeds
+        script: |
+          python3 .github/release_assets.py verify-published
     artifacts:
       - LiveContainer.ipa
       - LiveContainer+SideStore.ipa
+      - embedded_ss_version.txt
       - archive.xcarchive.tar
       - archive.log
