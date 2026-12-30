@@ -781,16 +781,8 @@ struct LCSettingsView: View {
 /// 橙/蓝/灰，选了立刻换桌面图标。
 struct LCAppIconPickerView: View {
     private let icons: [(name: String?, title: String, image: String)] = [
-        (nil, "lc.settings.appIcon.default".loc, "AppIcon"),
-        ("AppIconTerracotta", "lc.settings.appIcon.terracotta".loc, "AppIconTerracotta"),
-        ("AppIconPink", "lc.settings.appIcon.pink".loc, "AppIconPink"),
-        ("AppIconRose", "lc.settings.appIcon.rose".loc, "AppIconRose"),
-        ("AppIconGold", "lc.settings.appIcon.gold".loc, "AppIconGold"),
-        ("AppIconGrey", "lc.settings.appIcon.grey".loc, "AppIconGrey"),
-        ("AppIconLake", "lc.settings.appIcon.lake".loc, "AppIconLake"),
-        ("AppIconPurple", "lc.settings.appIcon.purple".loc, "AppIconPurple"),
-        ("AppIconMint", "lc.settings.appIcon.mint".loc, "AppIconMint"),
-        ("AppIconBlue", "lc.settings.appIcon.blue".loc, "AppIconBlue"),
+        (nil, "蓝色巨魔", "AppIcon"),
+        ("AppIconRed", "红色巨魔", "AppIconRed"),
     ]
     @State private var current = UIApplication.shared.alternateIconName
 
@@ -800,17 +792,9 @@ struct LCAppIconPickerView: View {
 
     static var currentTitle: String {
         switch UIApplication.shared.alternateIconName {
-        case nil: return "lc.settings.appIcon.default".loc
-        case "AppIconTerracotta": return "lc.settings.appIcon.terracotta".loc
-        case "AppIconPink": return "lc.settings.appIcon.pink".loc
-        case "AppIconPurple": return "lc.settings.appIcon.purple".loc
-        case "AppIconMint": return "lc.settings.appIcon.mint".loc
-        case "AppIconBlue": return "lc.settings.appIcon.blue".loc
-        case "AppIconRose": return "lc.settings.appIcon.rose".loc
-        case "AppIconGold": return "lc.settings.appIcon.gold".loc
-        case "AppIconLake": return "lc.settings.appIcon.lake".loc
-        case "AppIconGrey": return "lc.settings.appIcon.grey".loc
-        default: return ""
+        case nil: return "蓝色巨魔"
+        case "AppIconRed": return "红色巨魔"
+        default: return "蓝色巨魔"
         }
     }
 
