@@ -26,8 +26,8 @@ jobs:
       - name: Package standalone IPA
         run: |
           mv "$archive_path.xcarchive/Products/Applications" Payload
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.8.16.442" Payload/LiveContainer.app/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3.8.16.442" Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.8.16.443" Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3.8.16.443" Payload/LiveContainer.app/Info.plist
           rm -rf Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
           zip -r TrollStore.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
           ls -l TrollStore.ipa
@@ -39,5 +39,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete v3.8.16.442 --yes --cleanup-tag || true
-          gh release create v3.8.16.442 TrollStore.ipa --title "TrollStore 3.8.16.442" --notes "LiveContainer standalone, renamed TrollStore, troll icon light/dark. Bundle ID unchanged."
+          gh release delete v3.8.16.443 --yes --cleanup-tag || true
+          gh release create v3.8.16.443 TrollStore.ipa --title "TrollStore 3.8.16.443" --notes "LiveContainer standalone, renamed TrollStore, red troll icon only, light/dark, no icon picker. Bundle ID unchanged."
