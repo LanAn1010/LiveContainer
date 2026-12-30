@@ -1382,11 +1382,11 @@ final class GitHubProxyDownload: NSObject, URLSessionDataDelegate, @unchecked Se
         if startOffset > 0 {
             request.setValue("bytes=\(startOffset)-", forHTTPHeaderField: "Range")
         }
-        let task = session.dataTask(with: request)
+        let newTask = session.dataTask(with: request)
         let shouldRun = lock.withLock { () -> Bool in
             startingSegment = false
             guard !cancelled, !finished, !paused, self.task == nil else { return false }
-            self.task = task
+            self.task = newTask
             segmentStart = CFAbsoluteTimeGetCurrent()
             segmentStartOffset = offset
             lastProgressTime = segmentStart
@@ -1394,9 +1394,9 @@ final class GitHubProxyDownload: NSObject, URLSessionDataDelegate, @unchecked Se
         }
         if shouldRun {
             NSLog("[GitHubProxy] downloading via %@ from byte %lld", candidate.base ?? "direct", startOffset)
-            task.resume()
+            newTask.resume()
         } else {
-            task.cancel()
+            newTask.cancel()
         }
     }
 
