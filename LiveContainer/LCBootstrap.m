@@ -432,17 +432,29 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     }
     setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
 
-    // Update TweakLoader symlink
+    // Update TweakLoader symlink: always point at the copy inside
+    // the current app bundle. A stale copy/symlink from a previous
+    // install (e.g. signed with a revoked certificate) fails library
+    // validation and crashes guest apps, so replace anything that is
+    // not already a symlink to the current bundle copy.
     NSString *tweakLoaderPath = [tweakFolder stringByAppendingPathComponent:@"TweakLoader.dylib"];
-    if (![fm fileExistsAtPath:tweakLoaderPath]) {
-        remove(tweakLoaderPath.UTF8String);
+    {
         NSString *bundlePath = NSBundle.mainBundle.bundlePath;
         if([bundlePath hasSuffix:@"PlugIns/LiveProcess.appex"]) {
-            // traverse back to LiveContainer.app
             bundlePath = bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
         }
         NSString *target = [bundlePath stringByAppendingPathComponent:@"Frameworks/TweakLoader.dylib"];
-        symlink(target.UTF8String, tweakLoaderPath.UTF8String);
+        char linkBuf[PATH_MAX];
+        ssize_t linkLen = readlink(tweakLoaderPath.UTF8String, linkBuf, sizeof(linkBuf) - 1);
+        BOOL alreadyCorrect = NO;
+        if (linkLen > 0) {
+            linkBuf[linkLen] = '\0';
+            alreadyCorrect = [target isEqualToString:[NSString stringWithUTF8String:linkBuf]];
+        }
+        if (!alreadyCorrect) {
+            remove(tweakLoaderPath.UTF8String);
+            symlink(target.UTF8String, tweakLoaderPath.UTF8String);
+        }
     }
 
     // If JIT is enabled, bypass library validation so we can load arbitrary binaries
