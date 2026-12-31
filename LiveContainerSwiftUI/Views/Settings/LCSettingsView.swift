@@ -52,6 +52,7 @@ struct LCSettingsView: View {
     @AppStorage("LCSwitchAppWithoutAsking") var silentSwitchApp = true
     @AppStorage("LCOpenWebPageWithoutAsking") var silentOpenWebPage = true
     @AppStorage("LCDontSignApp", store: LCUtils.appGroupUserDefault) var dontSignApp = false
+    @AppStorage("LCDefaultOverwriteInstall", store: LCUtils.appGroupUserDefault) var defaultOverwriteInstall = false
     @AppStorage("LCStrictHiding", store: LCUtils.appGroupUserDefault) var strictHiding = false
     @AppStorage("dynamicColors", store: LCUtils.appGroupUserDefault) var dynamicColors = true
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) var darkModeIcon = false
@@ -276,6 +277,9 @@ struct LCSettingsView: View {
                     Toggle(isOn: $dontSignApp) {
                         Text("lc.settings.dontSign".loc)
                     }
+                    Toggle(isOn: $defaultOverwriteInstall) {
+                        Text("lc.settings.defaultOverwriteInstall".loc)
+                    }
                     Button {
                         clearNotifications()
                     } label: {
@@ -288,6 +292,7 @@ struct LCSettingsView: View {
                         Text("lc.settings.silentSwitchAppDesc".loc)
                         Text("lc.settings.silentOpenWebPageDesc".loc)
                         Text("lc.settings.dontSignDesc".loc)
+                        Text("lc.settings.defaultOverwriteInstallDesc".loc)
                     }
                 }
 

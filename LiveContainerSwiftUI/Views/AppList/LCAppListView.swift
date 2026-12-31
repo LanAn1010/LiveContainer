@@ -1268,7 +1268,23 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 replaceOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
             }
 
-            guard let installOptionChosen = await chooseReplaceOption(options: replaceOptions) else {
+            // Default overwrite install (LinkPass888): when the
+            // setting is on and a same-bundleId copy exists, replace
+            // it without asking — prefer the copy in the default
+            // folder, else the first. Data containers are kept via
+            // appToReplace, same as picking replace in the alert.
+            let chosenOption: AppReplaceOption?
+            if LCUtils.appGroupUserDefault.bool(forKey: "LCDefaultOverwriteInstall"),
+               !sameBundleIdApp.isEmpty {
+                let defaultFolder = "\(newAppInfo.bundleIdentifier()!.sanitizeNonACSII()).app"
+                let target = sameBundleIdApp.first {
+                    $0.appInfo.relativeBundlePath == defaultFolder
+                } ?? sameBundleIdApp[0]
+                chosenOption = AppReplaceOption(isReplace: true, nameOfFolderToInstall: target.appInfo.relativeBundlePath, appToReplace: target)
+            } else {
+                chosenOption = await chooseReplaceOption(options: replaceOptions)
+            }
+            guard let installOptionChosen = chosenOption else {
                 // User cancelled the replace choice: a user abort,
                 // not an error — and not a success either (the old
                 // silent return was counted as installed).

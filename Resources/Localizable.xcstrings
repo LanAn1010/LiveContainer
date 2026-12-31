@@ -23604,6 +23604,40 @@
         }
       }
     },
+    "lc.settings.defaultOverwriteInstall" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Overwrite Installed Apps by Default"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认覆盖安装"
+          }
+        }
+      }
+    },
+    "lc.settings.defaultOverwriteInstallDesc" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When installing an app that is already installed, replace the existing copy without asking. The app's data containers are kept."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装已安装的应用时不再弹窗询问，直接覆盖替换已有副本。应用的数据容器会保留。"
+          }
+        }
+      }
+    },
     "lc.settings.defaultSigner" : {
       "extractionState" : "manual",
       "localizations" : {
