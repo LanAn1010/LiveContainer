@@ -169,6 +169,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @State private var helpPresent = false
     
     @State private var customSortViewPresent = false
+    // Drag-reorder switches sort to custom itself; that
+    // programmatic change must not pop the custom-sort
+    // sheet the picker change opens (2026-12-31).
+    @State private var suppressCustomSortSheet = false
 
     @State private var layoutSettingsPresent = false
     @State private var runningAppsTick = 0
@@ -261,7 +265,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                appCollection(apps: filteredApps)
+                appCollection(apps: filteredApps, allowReorder: searchContext.debouncedQuery.isEmpty)
                 .padding()
                 .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
 
@@ -407,9 +411,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             }
                         }
                         .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                            if sharedAppSortManager.appSortType == .custom {
+                            if sharedAppSortManager.appSortType == .custom && !suppressCustomSortSheet {
                                 customSortViewPresent = true
                             }
+                            suppressCustomSortSheet = false
                         }
                         if sharedAppSortManager.appSortType == .custom {
                             Divider()
@@ -739,9 +744,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     @ViewBuilder
-    func appCollection(apps: [LCAppModel]) -> some View {
+    func appCollection(apps: [LCAppModel], allowReorder: Bool = false) -> some View {
         if layoutColumns > 1 {
-            LCAppGridView(apps: apps, columns: layoutColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions)
+            LCAppGridView(apps: apps, columns: layoutColumns, iconSize: gridIconSize, darkModeIcon: darkModeIcon, actions: gridActions(allowReorder: allowReorder))
         } else {
             LazyVStack {
                 ForEach(apps, id: \.self) { app in
@@ -796,7 +801,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         _ = MultitaskManager.terminateApp(container: container)
     }
 
-    var gridActions: LCAppGridActions {
+    func gridActions(allowReorder: Bool) -> LCAppGridActions {
         LCAppGridActions(
             onLaunch: { app, iconRect in gridLaunchApp(app, from: iconRect) },
             onLaunchMultitaskToggle: { app in gridLaunchApp(app, multitask: !(app.shouldLaunchInMultitaskMode)) },
@@ -814,8 +819,25 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 errorShow = true
             },
             isRunning: { app in isAppRunning(app) },
-            onCloseRunning: { app in closeRunningApp(app) }
+            onCloseRunning: { app in closeRunningApp(app) },
+            onEditLayout: allowReorder ? {} : nil,
+            onReorder: allowReorder ? { newOrder in persistReorder(newOrder) } : nil
         )
+    }
+
+    /// Long-press move-icons persistence (2026-12-31):
+    /// the dragged order becomes the custom sort order,
+    /// keeping any ids not in the visible grid (hidden
+    /// apps) after it, and sort switches to custom so
+    /// the new order sticks.
+    func persistReorder(_ newOrder: [LCAppModel]) {
+        let ids = newOrder.compactMap { sharedAppSortManager.getUniqueIdentifier(for: $0) }
+        let rest = sharedAppSortManager.customSortOrder.filter { !ids.contains($0) }
+        sharedAppSortManager.customSortOrder = ids + rest
+        if sharedAppSortManager.appSortType != .custom {
+            suppressCustomSortSheet = true
+            sharedAppSortManager.appSortType = .custom
+        }
     }
 
     func gridLaunchApp(_ app: LCAppModel, multitask: Bool? = nil, smallWindow: Bool = false, from iconRect: CGRect? = nil) {

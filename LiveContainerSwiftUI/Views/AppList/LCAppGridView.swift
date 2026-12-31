@@ -11,6 +11,7 @@
 import Combine
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct LCAppGridActions {
     // The rect is the tapped cell icon's frame in window coordinates:
@@ -30,6 +31,14 @@ struct LCAppGridActions {
     let onError: (String) -> Void
     let isRunning: (LCAppModel) -> Bool
     let onCloseRunning: (LCAppModel) -> Void
+    /// Long-press "move icons" entry (2026-12-31): nil hides
+    /// the menu item (hidden-apps grid, active search).
+    /// LCAppGridView replaces this with its own edit-mode
+    /// switch; the list view only decides availability.
+    var onEditLayout: (() -> Void)? = nil
+    /// Called with the full visible order after a drag
+    /// reorder (and on tapping Done), for persistence.
+    var onReorder: (([LCAppModel]) -> Void)? = nil
 }
 
 struct LCAppGridView: View {
@@ -38,6 +47,41 @@ struct LCAppGridView: View {
     let iconSize: Int
     let darkModeIcon: Bool
     let actions: LCAppGridActions
+
+    // Long-press move-icons edit mode (2026-12-31, like
+    // LinkPass888's Edit Layout): the long-press menu's
+    // "移动图标" enters it, icons jiggle, drag to reorder
+    // live, Done (or dropping) persists via onReorder.
+    @State private var isEditingLayout = false
+    @State private var orderedApps: [LCAppModel]
+    @State private var draggingID: String?
+    @State private var jiggle = false
+
+    init(apps: [LCAppModel], columns: Int, iconSize: Int, darkModeIcon: Bool, actions: LCAppGridActions) {
+        self.apps = apps
+        self.columns = columns
+        self.iconSize = iconSize
+        self.darkModeIcon = darkModeIcon
+        self.actions = actions
+        _orderedApps = State(initialValue: apps)
+    }
+
+    static func reorderID(for app: LCAppModel) -> String {
+        "\(app.bundleIdentifier):\(app.appInfo.relativeBundlePath ?? "")"
+    }
+
+    private var effectiveActions: LCAppGridActions {
+        var copy = actions
+        if actions.onEditLayout != nil {
+            copy.onEditLayout = {
+                orderedApps = apps
+                isEditingLayout = true
+                jiggle = false
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            }
+        }
+        return copy
+    }
 
 
 
@@ -65,25 +109,73 @@ struct LCAppGridView: View {
         return max(min(cellWidth * iconScale, cellWidth), 44)
     }
 
+    @ViewBuilder
+    private func cellView(_ app: LCAppModel) -> some View {
+        if columns == 2 {
+            LCAppGridCardCell(
+                app: app,
+                darkModeIcon: darkModeIcon,
+                actions: effectiveActions,
+                onUninstall: { runUninstallFlow(app) }
+            )
+        } else {
+            LCAppGridCell(
+                app: app,
+                iconSize: cellIconSize,
+                darkModeIcon: darkModeIcon,
+                actions: effectiveActions,
+                onUninstall: { runUninstallFlow(app) }
+            )
+        }
+    }
+
     var body: some View {
-        LazyVGrid(columns: gridColumns, spacing: 12) {
-            ForEach(apps, id: \.self) { app in
-                if columns == 2 {
-                    LCAppGridCardCell(
-                        app: app,
-                        darkModeIcon: darkModeIcon,
-                        actions: actions,
-                        onUninstall: { runUninstallFlow(app) }
-                    )
-                } else {
-                    LCAppGridCell(
-                        app: app,
-                        iconSize: cellIconSize,
-                        darkModeIcon: darkModeIcon,
-                        actions: actions,
-                        onUninstall: { runUninstallFlow(app) }
-                    )
+        // Normal path stays exactly the old grid: no
+        // enumerated wrapper, no drag/drop, no jiggle
+        // machinery until edit mode is entered, so
+        // startup and scrolling pay nothing for this.
+        if isEditingLayout {
+            VStack(spacing: 12) {
+                HStack {
+                    Text("拖动图标移动位置")
+                        .font(.subheadline)
+                        .foregroundStyle(.gray)
+                    Spacer()
+                    Button("完成") {
+                        isEditingLayout = false
+                        jiggle = false
+                        draggingID = nil
+                        actions.onReorder?(orderedApps)
+                    }
+                    .font(.subheadline.bold())
                 }
+                LazyVGrid(columns: gridColumns, spacing: 12) {
+                    ForEach(Array(orderedApps.enumerated()), id: \.element) { index, app in
+                        cellView(app)
+                            .modifier(LCReorderCellModifier(
+                                app: app,
+                                index: index,
+                                jiggle: jiggle,
+                                orderedApps: $orderedApps,
+                                draggingID: $draggingID,
+                                onReorder: actions.onReorder
+                            ))
+                    }
+                }
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.12).repeatForever(autoreverses: true)) {
+                    jiggle = true
+                }
+            }
+        } else {
+            LazyVGrid(columns: gridColumns, spacing: 12) {
+                ForEach(apps, id: \.self) { app in
+                    cellView(app)
+                }
+            }
+            .onChange(of: apps) { newApps in
+                orderedApps = newApps
             }
         }
     }
@@ -719,6 +811,12 @@ private struct LCGridIconHost: UIViewRepresentable {
                                 Task { await actions.onCreateAppClip(app) }
                             },
                            ]))
+        if let onEditLayout = actions.onEditLayout {
+            rest.append(UIAction(title: "移动图标",
+                                 image: UIImage(systemName: "arrow.up.and.down.and.arrow.left.and.right")) { _ in
+                onEditLayout()
+            })
+        }
         rest.append(UIAction(title: "lc.tabView.settings".loc,
                              image: UIImage(systemName: "gear")) { _ in
             actions.onOpenSettings(app)
@@ -1410,5 +1508,68 @@ final class LCIconExportHelper: NSObject, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         cleanup()
+    }
+}
+
+
+/// Edit-mode cell dressing for long-press move-icons
+/// (2026-12-31): jiggle, a clear shield so taps/menus
+/// cannot launch while editing, and SwiftUI drag/drop
+/// that reorders live as the dragged icon passes over
+/// others. Outside edit mode it is a no-op.
+private struct LCReorderCellModifier: ViewModifier {
+    let app: LCAppModel
+    let index: Int
+    let jiggle: Bool
+    @Binding var orderedApps: [LCAppModel]
+    @Binding var draggingID: String?
+    let onReorder: (([LCAppModel]) -> Void)?
+
+    func body(content: Content) -> some View {
+        content
+                .overlay(Color.clear.contentShape(Rectangle()))
+                .rotationEffect(.degrees(jiggle ? (index % 2 == 0 ? 1.2 : -1.2) : (index % 2 == 0 ? -1.2 : 1.2)))
+                .opacity(draggingID == LCAppGridView.reorderID(for: app) ? 0.4 : 1)
+                .onDrag {
+                    let id = LCAppGridView.reorderID(for: app)
+                    draggingID = id
+                    return NSItemProvider(object: id as NSString)
+                }
+                .onDrop(of: [UTType.text], delegate: LCReorderDropDelegate(
+                    target: app,
+                    orderedApps: $orderedApps,
+                    draggingID: $draggingID,
+                    onReorder: onReorder
+                ))
+    }
+}
+
+private struct LCReorderDropDelegate: DropDelegate {
+    let target: LCAppModel
+    @Binding var orderedApps: [LCAppModel]
+    @Binding var draggingID: String?
+    let onReorder: (([LCAppModel]) -> Void)?
+
+    func dropEntered(info: DropInfo) {
+        guard let draggingID,
+              draggingID != LCAppGridView.reorderID(for: target),
+              let from = orderedApps.firstIndex(where: { LCAppGridView.reorderID(for: $0) == draggingID }),
+              let to = orderedApps.firstIndex(where: { $0 === target }) else {
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            orderedApps.move(fromOffsets: IndexSet(integer: from),
+                             toOffset: to > from ? to + 1 : to)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingID = nil
+        onReorder?(orderedApps)
+        return true
     }
 }
