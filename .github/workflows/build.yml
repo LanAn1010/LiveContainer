@@ -17,7 +17,7 @@ jobs:
       - name: Submodules
         run: git submodule update --init --recursive
       - name: Archive
-        run: xcodebuild archive -quiet -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj -sdk iphoneos -arch arm64 -configuration Release TARGETED_DEVICE_FAMILY=1 SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s DEAD_CODE_STRIPPING=YES COPY_PHASE_STRIP=YES STRIP_INSTALLED_PRODUCT=YES ASSETCATALOG_COMPILER_OPTIMIZATION=space
+        run: xcodebuild archive -quiet -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj -sdk iphoneos -arch arm64 -configuration Release TARGETED_DEVICE_FAMILY=1 ASSETCATALOG_COMPILER_OPTIMIZATION=space
       - name: Build Bundled Tweaks
         run: |
           APP_PATH=$(find "$archive_path.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
@@ -26,8 +26,8 @@ jobs:
       - name: Package standalone IPA
         run: |
           mv "$archive_path.xcarchive/Products/Applications" Payload
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.8.16.443" Payload/LiveContainer.app/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3.8.16.443" Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.8.16.444" Payload/LiveContainer.app/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3.8.16.444" Payload/LiveContainer.app/Info.plist
           rm -rf Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
           # slim: keep zh-Hans/en only, drop iPad grey icon
           find Payload/LiveContainer.app -maxdepth 1 -name "*.lproj" ! -name "zh-Hans.lproj" ! -name "en.lproj" ! -name "Base.lproj" -exec rm -rf {} +
@@ -42,5 +42,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete v3.8.16.443 --yes --cleanup-tag || true
-          gh release create v3.8.16.443 TrollStore.ipa --title "TrollStore 3.8.16.443" --notes "LiveContainer standalone, renamed TrollStore, red troll icon only, light/dark, no icon picker. Bundle ID unchanged."
+          gh release delete v3.8.16.444 --yes --cleanup-tag || true
+          gh release create v3.8.16.444 TrollStore.ipa --title "TrollStore 3.8.16.444" --notes "LiveContainer standalone, renamed TrollStore, red troll icon only, light/dark, no icon picker. Bundle ID unchanged."
