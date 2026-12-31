@@ -80,37 +80,56 @@ struct LCTabView: View {
     // sources added or removed in one place would never
     // show up in the other until a relaunch.
     @StateObject var sourcesViewModel = AltStoreSourcesViewModel()
+    // Startup (2026-12-31): SwiftUI builds every tab's
+    // content up front, so sources/tweaks/settings paid
+    // their body + .task cost (source load and refresh
+    // included) before the first frame even though the
+    // app opens on Apps. Build each tab on first visit
+    // and keep it alive afterwards.
+    @State private var visitedTabs: Set<LCTabIdentifier> = [.apps]
+
+    @ViewBuilder
+    private func tabContent<Content: View>(_ tab: LCTabIdentifier, @ViewBuilder content: () -> Content) -> some View {
+        if visitedTabs.contains(tab) || sharedModel.selectedTab == tab {
+            content()
+        } else {
+            Color.clear
+        }
+    }
 
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
             if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
+                tabContent(.sources) { LCSourcesView() }
                     .tabItem {
                         Label("lc.tabView.sources".loc, systemImage: "books.vertical")
                     }
                     .badge(sourceUpdateBadgeCount)
                     .tag(LCTabIdentifier.sources)
             }
-            LCAppListView()
+            tabContent(.apps) { LCAppListView() }
                 .tabItem {
                     Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
                 }
                 .tag(LCTabIdentifier.apps)
             if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
+                tabContent(.tweaks) { LCTweaksView() }
                     .tabItem{
                         Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
                     }
                     .tag(LCTabIdentifier.tweaks)
             }
             
-            LCSettingsView()
+            tabContent(.settings) { LCSettingsView() }
                 .tabItem {
                     Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
                 }
                 .tag(LCTabIdentifier.settings)
+        }
+        .onChange(of: sharedModel.selectedTab) { tab in
+            visitedTabs.insert(tab)
         }
         .downloadCapsule(helper: downloadHelper, sharedModel: sharedModel)
         .environmentObject(downloadHelper)

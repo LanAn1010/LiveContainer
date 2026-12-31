@@ -71,7 +71,10 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
         if let tempURLSchemes {
             UserDefaults.lcShared().set(Array(tempURLSchemes), forKey: "LCGuestURLSchemes")
         }
-        Task {
+        // Folder scans are not needed for the first
+        // frame; keep them off the main actor so they
+        // cannot compete with it (2026-12-31).
+        Task.detached(priority: .utility) {
             await Self.initMiscellaneous()
         }
     }
@@ -107,8 +110,10 @@ struct LiveContainerSwiftUIApp : SwiftUI.App {
             NSLog("[LC] error:\(error)")
         }
         
-        DataManager.shared.model.appDataFolderNames = tempAppDataFolderNames
-        DataManager.shared.model.tweakFolderNames = tempTweakFolderNames
+        await MainActor.run {
+            DataManager.shared.model.appDataFolderNames = tempAppDataFolderNames
+            DataManager.shared.model.tweakFolderNames = tempTweakFolderNames
+        }
     }
     
     var body: some Scene {
