@@ -17,7 +17,7 @@ jobs:
       - name: Submodules
         run: git submodule update --init --recursive
       - name: Archive
-        run: xcodebuild archive -quiet -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj -sdk iphoneos -arch arm64 -configuration Release
+        run: xcodebuild archive -quiet -archivePath "$archive_path" -scheme "$scheme" -project LiveContainer.xcodeproj -sdk iphoneos -arch arm64 -configuration Release TARGETED_DEVICE_FAMILY=1 SWIFT_OPTIMIZATION_LEVEL=-O SWIFT_COMPILATION_MODE=wholemodule GCC_OPTIMIZATION_LEVEL=s DEAD_CODE_STRIPPING=YES COPY_PHASE_STRIP=YES STRIP_INSTALLED_PRODUCT=YES ASSETCATALOG_COMPILER_OPTIMIZATION=space
       - name: Build Bundled Tweaks
         run: |
           APP_PATH=$(find "$archive_path.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
@@ -29,7 +29,10 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 3.8.16.443" Payload/LiveContainer.app/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 3.8.16.443" Payload/LiveContainer.app/Info.plist
           rm -rf Payload/LiveContainer.app/Frameworks/SideStoreSupport.framework
-          zip -r TrollStore.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
+          # slim: keep zh-Hans/en only, drop iPad grey icon
+          find Payload/LiveContainer.app -maxdepth 1 -name "*.lproj" ! -name "zh-Hans.lproj" ! -name "en.lproj" ! -name "Base.lproj" -exec rm -rf {} +
+          rm -f "Payload/LiveContainer.app/AppIconGrey76x76@2x~ipad.png" "Payload/LiveContainer.app/AppIcon76x76@2x~ipad.png"
+          zip -r -9 TrollStore.ipa Payload -x "._*" -x ".DS_Store" -x "__MACOSX"
           ls -l TrollStore.ipa
       - uses: actions/upload-artifact@v4
         with:
