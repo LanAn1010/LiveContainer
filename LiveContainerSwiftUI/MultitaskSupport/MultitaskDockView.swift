@@ -4058,10 +4058,10 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.25
-        layer.shadowRadius = 4
-        layer.shadowOffset = CGSize(width: 0, height: 1)
+        // No shadow (2026-12-31): the drop shadow showed
+        // as a grey strip on the capsule's inner edge and
+        // made its rounded ends read as not round.
+        layer.shadowOpacity = 0
 
         applyMaterial()
         blurView.contentView.addSubview(tintView)
