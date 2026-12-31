@@ -3910,7 +3910,12 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// mirrored for the left. `closed` adds the wall-side
     /// closing segment; the rim passes false so its stroke
     /// stops where the flares meet the wall.
-    private func outlinePath(flare t: CGFloat, closed: Bool = true) -> CGPath {
+    private func outlinePath(flare _: CGFloat, closed: Bool = true) -> CGPath {
+        // Capsule only (2026-12-31): no root flares when
+        // docked — the plain pill, same width/height, flush
+        // with the screen edge. Frame, grip/breathing light
+        // and the dock-width setting are untouched.
+        let t: CGFloat = 0
         let w = bounds.width, h = bounds.height
         let r = pillWidth / 2
         let bodyTop = flareLength
@@ -3953,7 +3958,8 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// straight line between the outline's two wall
     /// points — the flare tips when docked, the pill's
     /// straight outer edge when floating.
-    private func wallSegmentPath(flare t: CGFloat) -> CGPath {
+    private func wallSegmentPath(flare _: CGFloat) -> CGPath {
+        let t: CGFloat = 0
         let w = bounds.width, h = bounds.height
         let r = pillWidth / 2
         let bodyTop = flareLength
