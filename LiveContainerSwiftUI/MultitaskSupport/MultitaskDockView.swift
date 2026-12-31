@@ -165,6 +165,9 @@ class AppInfoProvider {
         guard screenHeight > 0 else { return }
         LCUtils.appGroupUserDefault.set(Double(centerY / screenHeight), forKey: "LCDockCenterYRatio")
         LCUtils.appGroupUserDefault.set(isOnRightSide, forKey: "LCDockIsOnRightSide")
+        // Flush now: the spot must survive the app being
+        // killed right after the drag (2026-12-31).
+        LCUtils.appGroupUserDefault.synchronize()
     }
 
     /// Status bar fix state: whether the host status bar override is
@@ -1720,7 +1723,7 @@ class AppInfoProvider {
         let minY = safeAreaInsets.top + Constants.dockVerticalMargin - flare
         let maxY = screenBounds.height - safeAreaInsets.bottom - Constants.dockVerticalMargin - frameHeight + flare
         let y = min(max(dockFrame.midY - frameHeight / 2, minY), maxY)
-        let x = isOnRightSide ? screenBounds.width - handleWidth : 0
+        let x = isOnRightSide ? screenBounds.width - handleWidth - LCHiddenDockHandleView.edgeInset : LCHiddenDockHandleView.edgeInset
         handle.frame = CGRect(x: x, y: y, width: handleWidth, height: frameHeight)
         handle.setNeedsLayout()
     }
@@ -2010,9 +2013,15 @@ class AppInfoProvider {
             // If not already in view hierarchy, add it
             if hostingController.view.superview == nil {
                 keyWindow.addSubview(hostingController.view)
+                // Plant at the remembered spot, not screen
+                // center: updateDockFrame trusts the current
+                // frame's midY/side, so a centered plant made
+                // the saved spot never apply after a kill
+                // (2026-12-31).
+                let savedCenterY = (Self.savedDockCenterYRatio() ?? 0.5) * screenBounds.height
                 hostingController.view.frame = CGRect(
-                    x: screenBounds.width - currentDockWidth,
-                    y: (screenBounds.height - initialHeight) / 2,
+                    x: Self.savedDockIsOnRightSide() ? screenBounds.width - currentDockWidth : 0,
+                    y: savedCenterY - initialHeight / 2,
                     width: currentDockWidth,
                     height: initialHeight
                 )
@@ -2760,6 +2769,10 @@ final class LCSingleTaskHandleKeeper: NSObject {
     }
 
     private func tryAttach() {
+        // Re-read the shared spot: the dock may have moved
+        // it since this keeper was created.
+        if let ratio = MultitaskDockManager.savedDockCenterYRatio() { centerYRatio = ratio }
+        isOnRightSide = MultitaskDockManager.savedDockIsOnRightSide()
         guard handleWindow == nil, !isSuspended, !isDismissed else {
             return
         }
@@ -2849,7 +2862,7 @@ final class LCSingleTaskHandleKeeper: NSObject {
         let minY = insets.top + margin - flare
         let maxY = bounds.height - insets.bottom - margin - frameHeight + flare
         let y = min(max(centerYRatio * bounds.height - frameHeight / 2, minY), maxY)
-        let x = isOnRightSide ? bounds.width - handleWidth : 0
+        let x = isOnRightSide ? bounds.width - handleWidth - LCHiddenDockHandleView.edgeInset : LCHiddenDockHandleView.edgeInset
         handle.frame = CGRect(x: x, y: y, width: handleWidth, height: frameHeight)
         handle.setNeedsLayout()
         if !bounds.intersects(handle.frame) && bounds.width > 0 {
@@ -3769,6 +3782,9 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// — and the collapse squash, which compresses the dock to
     /// exactly this width, lands on it at any dock size.
     static let handleWidthRatio: CGFloat = 16.0 / 90.0
+    /// Gap between the capsule and the screen edge: flush
+    /// hid its outer rim and read as cut off (2026-12-31).
+    static let edgeInset: CGFloat = 6
     static func handleWidth(forDockWidth dockWidth: CGFloat) -> CGFloat {
         min(max(dockWidth * handleWidthRatio, 12), 26)
     }
@@ -3997,10 +4013,10 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         morph(wallRimLayer, "path", from: (wallRimLayer.presentation() as? CAShapeLayer)?.path ?? wallRimLayer.path, to: wallSegmentPath(flare: docked ? 1 : 0)) { wallRimLayer.path = $0 }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = wallRimLayer.presentation()?.opacity ?? wallRimLayer.opacity
-        fade.toValue = docked ? 0 : 1
+        fade.toValue = 1
         fade.duration = duration
         fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        wallRimLayer.opacity = docked ? 0 : 1
+        wallRimLayer.opacity = 1
         wallRimLayer.add(fade, forKey: "outlineMorph")
     }
 
@@ -4118,7 +4134,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             shapeMask.path = outline
             rimLayer.path = outlinePath(flare: isFloating ? 0 : 1, closed: false)
             wallRimLayer.path = wallSegmentPath(flare: isFloating ? 0 : 1)
-            wallRimLayer.opacity = isFloating ? 1 : 0
+            wallRimLayer.opacity = 1
             layer.shadowPath = outline
         }
         tintView.frame = bounds
@@ -4373,7 +4389,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                 let minY = superview.safeAreaInsets.top + margin + bodyHeight / 2
                 let maxY = superview.bounds.height - superview.safeAreaInsets.bottom - margin - bodyHeight / 2
                 center = CGPoint(
-                    x: min(max(dragStartCenter.x + move.x, bounds.width / 2), superview.bounds.width - bounds.width / 2),
+                    x: min(max(dragStartCenter.x + move.x, Self.edgeInset + bounds.width / 2), superview.bounds.width - Self.edgeInset - bounds.width / 2),
                     y: min(max(dragStartCenter.y + move.y, minY), maxY)
                 )
             }
@@ -4431,7 +4447,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         // lands (Ann 2026-11-26: the corners appear WITH
         // the animation, grown out of the pill itself).
         animateOutline(toDocked: true, duration: 0.34)
-        let targetX = toRight ? superview.bounds.width - bounds.width / 2 : bounds.width / 2
+        let targetX = toRight ? superview.bounds.width - Self.edgeInset - bounds.width / 2 : Self.edgeInset + bounds.width / 2
         let distance = targetX - center.x
         let velocityX = gesture.velocity(in: superview).x
         let springVelocity = distance != 0 ? min(max(velocityX / distance, -3), 3) : 0
