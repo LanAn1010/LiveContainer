@@ -3781,12 +3781,14 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// (Ann 2026-11-25): resize the dock and the handle follows
     /// — and the collapse squash, which compresses the dock to
     /// exactly this width, lands on it at any dock size.
-    static let handleWidthRatio: CGFloat = 16.0 / 90.0
-    /// Gap between the capsule and the screen edge: flush
-    /// hid its outer rim and read as cut off (2026-12-31).
-    static let edgeInset: CGFloat = 6
+    static let handleWidthRatio: CGFloat = 19.0 / 90.0
+    /// Gap between the capsule and the screen edge: tight
+    /// against the edge but not cut off (2026-12-31). The
+    /// wider pill plus this smaller gap keeps the inner
+    /// edge where it was, so it covers no more content.
+    static let edgeInset: CGFloat = 3
     static func handleWidth(forDockWidth dockWidth: CGFloat) -> CGFloat {
-        min(max(dockWidth * handleWidthRatio, 12), 26)
+        min(max(dockWidth * handleWidthRatio, 14), 29)
     }
     // No fixed height: the manager sizes the handle to the
     // dock's collapsed height — the handle IS the dock squashed
