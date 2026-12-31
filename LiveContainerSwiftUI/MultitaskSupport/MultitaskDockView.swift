@@ -151,6 +151,22 @@ class AppInfoProvider {
     /// hideDockToSide) by name.
     @Published var isDockHidden: Bool = false
 
+    /// Dock/handle spot memory across launches (center-Y
+    /// ratio + side, App Group defaults), shared with the
+    /// single-task handle so both rest at the same spot.
+    static func savedDockCenterYRatio() -> CGFloat? {
+        let v = LCUtils.appGroupUserDefault.double(forKey: "LCDockCenterYRatio")
+        return v > 0 ? CGFloat(v) : nil
+    }
+    static func savedDockIsOnRightSide() -> Bool {
+        LCUtils.appGroupUserDefault.object(forKey: "LCDockIsOnRightSide") as? Bool ?? true
+    }
+    static func saveDockSpot(centerY: CGFloat, screenHeight: CGFloat, isOnRightSide: Bool) {
+        guard screenHeight > 0 else { return }
+        LCUtils.appGroupUserDefault.set(Double(centerY / screenHeight), forKey: "LCDockCenterYRatio")
+        LCUtils.appGroupUserDefault.set(isOnRightSide, forKey: "LCDockIsOnRightSide")
+    }
+
     /// Status bar fix state: whether the host status bar override is
     /// currently applied.
     private var statusBarFixApplied = false
@@ -495,7 +511,7 @@ class AppInfoProvider {
         let currentDockWidth = self.dockWidth
         let dockHeight = calculateTargetDockHeight(forWidth: currentDockWidth)
         let currentFrame = hostingController?.view.frame ?? .zero
-        let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || (currentFrame.isEmpty)
+        let isOnRightSide = currentFrame.isEmpty ? Self.savedDockIsOnRightSide() : (currentFrame.midX > screenBounds.width / 2)
         let targetX = calculateTargetX(
                                     isDockHidden: self.isDockHidden, isOnRightSide: isOnRightSide,
                                     dockWidth: currentDockWidth,
@@ -512,7 +528,7 @@ class AppInfoProvider {
         let newFrame = targetDockFrame()
         let currentFrame = hostingController.view.frame
         let screenBounds = keyWindow!.bounds
-        let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || (currentFrame.isEmpty)
+        let isOnRightSide = currentFrame.isEmpty ? Self.savedDockIsOnRightSide() : (currentFrame.midX > screenBounds.width / 2)
 
         applyNewFrame(newFrame, for: hostingController, animated: animated)
         updateStatusBarFix()
@@ -1759,6 +1775,7 @@ class AppInfoProvider {
         let plantedX = calculateTargetX(isDockHidden: true, isOnRightSide: isOnRightSide, dockWidth: frame.width, screenWidth: screenWidth)
         hostingController.view.frame = CGRect(x: plantedX, y: centerY - frame.height / 2,
                                               width: frame.width, height: frame.height)
+        Self.saveDockSpot(centerY: centerY, screenHeight: keyWindow?.bounds.height ?? 0, isOnRightSide: isOnRightSide)
         updateDockFrame()
     }
 
@@ -1886,6 +1903,8 @@ class AppInfoProvider {
         if currentFrame.height > 0 {
             let desiredY = currentFrame.midY - dockHeight / 2
             return max(safeAreaMinY, min(safeAreaMaxY, desiredY))
+        } else if let ratio = Self.savedDockCenterYRatio() {
+            return max(safeAreaMinY, min(safeAreaMaxY, ratio * screenHeight - dockHeight / 2))
         } else {
             let safeAreaCenterY = safeAreaMinY + (safeAreaMaxY - safeAreaMinY) / 2
             return max(safeAreaMinY, min(safeAreaMaxY, safeAreaCenterY - dockHeight / 2))
@@ -2182,6 +2201,10 @@ class AppInfoProvider {
         let newFrame = hostingController.view.frame.offsetBy(dx: finalOffset.width, dy: finalOffset.height)
         
         hostingController.view.frame = newFrame
+        if let bounds = keyWindow?.bounds {
+            Self.saveDockSpot(centerY: newFrame.midY, screenHeight: bounds.height,
+                              isOnRightSide: newFrame.midX > bounds.width / 2)
+        }
     }
 
     // Check if gesture is for cross-screen movement (left to right or vice versa)
@@ -2662,8 +2685,8 @@ final class LCSingleTaskHandleKeeper: NSObject {
     /// The handle's spot, kept as a ratio of the window's
     /// height plus a side, so a rotation re-plants it at
     /// the same relative height.
-    private var centerYRatio: CGFloat = 0.5
-    private var isOnRightSide = true
+    private var centerYRatio: CGFloat = MultitaskDockManager.savedDockCenterYRatio() ?? 0.5
+    private var isOnRightSide = MultitaskDockManager.savedDockIsOnRightSide()
     /// A multitask session is on stage: the handle stands
     /// down (hidden, or not yet attached) until it ends.
     private var isSuspended = false
@@ -2778,6 +2801,7 @@ final class LCSingleTaskHandleKeeper: NSObject {
             guard let self, let window = self.handleWindow, window.bounds.height > 0 else { return }
             self.isOnRightSide = isOnRightSide
             self.centerYRatio = centerY / window.bounds.height
+            MultitaskDockManager.saveDockSpot(centerY: centerY, screenHeight: window.bounds.height, isOnRightSide: isOnRightSide)
         }
         // No pull wiring (Ann 2026-12-05, superseding the
         // same day's swipe home): the single-task handle
