@@ -48,9 +48,34 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCQuickSwitchHaptics", store: LCUtils.appGroupUserDefault) var quickSwitchHaptics = true
     @State private var showBreathingColorPicker = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
+    // The handle master switch (Ann 2027-01-01): it
+    // governs ONLY the handle's presence — off takes
+    // the handle (and with it the side-swipe pull)
+    // off the edge, multitask itself keeps running.
+    // While it is off every other row on this page
+    // collapses away; the values underneath are kept
+    // untouched and come back as they were. Default
+    // ON so existing installs see no change.
+    @AppStorage("LCMultitaskHandleEnabled", store: LCUtils.appGroupUserDefault) var multitaskHandleEnabled = true
+    // Hide the handle while the window is landscape
+    // (Ann 2027-01-01): fullscreen video is where the
+    // handle misbehaves most, so it stands down for
+    // the rotation and returns in portrait.
+    @AppStorage("LCHideHandleInLandscape", store: LCUtils.appGroupUserDefault) var hideHandleInLandscape = false
     
     var body: some View {
         List {
+            Section {
+                Toggle(isOn: $multitaskHandleEnabled) {
+                    Text("lc.settings.multitaskHandle".loc)
+                }
+                if multitaskHandleEnabled {
+                    Toggle(isOn: $hideHandleInLandscape) {
+                        Text("lc.settings.hideHandleInLandscape".loc)
+                    }
+                }
+            }
+            if multitaskHandleEnabled {
             Section {
                 if(UIApplication.shared.supportsMultipleScenes) {
                     Picker(selection: $multitaskMode) {
@@ -244,7 +269,9 @@ struct LCMultitaskSettingView: View {
                     Text("lc.multitask.quickSwitchGuide.title".loc)
                 }
             }
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: multitaskHandleEnabled)
         .navigationTitle("lc.appBanner.multitask".loc)
         .navigationBarTitleDisplayMode(.inline)
         // The color picker is a CENTERED popup, not a

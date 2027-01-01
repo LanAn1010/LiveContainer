@@ -22,6 +22,8 @@
 @property(nonatomic) BOOL temporaryFullscreen;
 @property(nonatomic) NSTimeInterval lastHandledTimestamp;
 @property(nonatomic) UIInterfaceOrientation pendingOrientation;
+@property(nonatomic) BOOL eitherSide; // guest allows both landscape sides
+@property(nonatomic) BOOL pendingEitherSide;
 @end
 @implementation LCGuestOrientationEntry
 @end
@@ -36,6 +38,7 @@
 @property(nonatomic) NSTimeInterval lastEnterTime;
 @property(nonatomic) NSTimeInterval lastExitTime;
 @property(nonatomic) BOOL didEnterBackground;
+@property(nonatomic) NSInteger portraitExitGeneration;
 - (void)handleDarwinNotificationForDataUUID:(NSString *)dataUUID;
 - (void)replayPendingForEntry:(LCGuestOrientationEntry *)entry;
 @end
@@ -118,6 +121,8 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
         entry.preferredOrientation = UIInterfaceOrientationUnknown;
         entry.temporaryFullscreen = NO;
         entry.pendingOrientation = UIInterfaceOrientationUnknown;
+        entry.eitherSide = NO;
+        entry.pendingEitherSide = NO;
         entry.lastHandledTimestamp = 0;
     }
     entry.window = window;
@@ -168,11 +173,14 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
         orientation != UIInterfaceOrientationPortraitUpsideDown &&
         orientation != UIInterfaceOrientationLandscapeLeft &&
         orientation != UIInterfaceOrientationLandscapeRight) return;
+    BOOL eitherSide = [dict[@"eitherSide"] boolValue] &&
+                      UIInterfaceOrientationIsLandscape(orientation);
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         entry.pendingOrientation = orientation;
+        entry.pendingEitherSide = eitherSide;
         return;
     }
-    [self handleRequest:orientation forEntry:entry];
+    [self handleRequest:orientation eitherSide:eitherSide forEntry:entry];
 }
 
 #pragma mark - Focus
@@ -293,7 +301,7 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
 
 #pragma mark - Requests
 
-- (void)handleRequest:(UIInterfaceOrientation)orientation forEntry:(LCGuestOrientationEntry *)entry {
+- (void)handleRequest:(UIInterfaceOrientation)orientation eitherSide:(BOOL)eitherSide forEntry:(LCGuestOrientationEntry *)entry {
     DecoratedAppSceneViewController *window = entry.window;
     if (!window) return;
     // Only the front guest (or the one already temporarily
@@ -305,26 +313,47 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
         ([self frontWindow] != window && !entry.temporaryFullscreen) ||
         [PiPManager.existingShared isPiPWithVC:window.appSceneVC]) {
         entry.pendingOrientation = orientation;
+        entry.pendingEitherSide = eitherSide;
         return;
     }
     entry.pendingOrientation = UIInterfaceOrientationUnknown;
+    entry.pendingEitherSide = NO;
 
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (UIInterfaceOrientationIsLandscape(orientation)) {
+        self.portraitExitGeneration++; // a landscape request cancels a pending portrait exit
+        // Guest allows both sides: pick from how the phone is
+        // physically held; held upright, keep the last side used.
+        if (eitherSide) {
+            UIDeviceOrientation device = UIDevice.currentDevice.orientation;
+            if (UIDeviceOrientationIsLandscape(device)) {
+                orientation = (device == UIDeviceOrientationLandscapeRight)
+                    ? UIInterfaceOrientationLandscapeLeft
+                    : UIInterfaceOrientationLandscapeRight;
+                self.wasPhysicallyLandscape = YES;
+            } else {
+                orientation = self.landscapeSide;
+            }
+        }
         // Anti-flap: rebound right after an exit, and duplicate
         // enter requests from players double-firing.
         if (self.restoringPortrait || now - self.lastExitTime < 0.8) {
             entry.pendingOrientation = orientation;
+            entry.pendingEitherSide = eitherSide;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.85 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ [self replayPendingForEntry:entry]; });
             return;
         }
+        // Same side again may still carry a new either-side
+        // allowance; record it so a later flip can follow.
+        if (entry.preferredOrientation == orientation) entry.eitherSide = eitherSide;
         if (now - self.lastEnterTime < 0.45 &&
-            UIInterfaceOrientationIsLandscape(entry.preferredOrientation)) return;
+            entry.preferredOrientation == orientation) return;
         if (self.hostMask == UIInterfaceOrientationMaskLandscape &&
             window.isMaximized && entry.preferredOrientation == orientation) return;
         self.lastEnterTime = now;
         entry.preferredOrientation = orientation;
+        entry.eitherSide = eitherSide;
         [self setPeerLocked:NO forEntry:entry];
         entry.preferredOrientation = orientation;
         for (LCGuestOrientationEntry *other in self.entries.allValues) {
@@ -337,7 +366,7 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
             [window maximizeWindow];
         }
         [window.view.superview bringSubviewToFront:window.view];
-        if (self.wasPhysicallyLandscape && !entry.temporaryFullscreen) {
+        if (eitherSide && self.wasPhysicallyLandscape && !entry.temporaryFullscreen) {
             // Already physically landscape and fullscreen: hand
             // rotation back to the system so turning the phone
             // upright exits naturally.
@@ -384,6 +413,7 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
         }
     }
     entry.preferredOrientation = UIInterfaceOrientationUnknown;
+    entry.eitherSide = NO;
 }
 
 - (void)windowDidToggleMaximizedManually:(DecoratedAppSceneViewController *)window {
@@ -401,6 +431,7 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
     }
     entry.pendingOrientation = UIInterfaceOrientationIsLandscape(wish)
         ? wish : UIInterfaceOrientationLandscapeRight;
+    entry.pendingEitherSide = entry.eitherSide;
     entry.preferredOrientation = UIInterfaceOrientationUnknown;
 }
 
@@ -412,10 +443,12 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
     if (entry.temporaryFullscreen ||
         UIInterfaceOrientationIsLandscape(entry.preferredOrientation)) {
         UIInterfaceOrientation wish = entry.preferredOrientation;
+        BOOL wishEitherSide = entry.eitherSide;
         [self exitLandscapeForEntry:entry restoreWindow:YES];
         // Guest still thinks it is landscape; replay on return.
         entry.pendingOrientation = UIInterfaceOrientationIsLandscape(wish)
             ? wish : UIInterfaceOrientationLandscapeRight;
+        entry.pendingEitherSide = wishEitherSide;
     } else if (self.hostMask == UIInterfaceOrientationMaskLandscape &&
                ![self anyOtherLandscapeGuest:entry]) {
         [self unlockAllPeers];
@@ -428,8 +461,10 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
     if (!entry.window || entry.window.view.hidden) return;
     if ([PiPManager.existingShared isPiPWithVC:entry.window.appSceneVC]) return;
     UIInterfaceOrientation orientation = entry.pendingOrientation;
+    BOOL eitherSide = entry.pendingEitherSide;
     entry.pendingOrientation = UIInterfaceOrientationUnknown;
-    [self handleRequest:orientation forEntry:entry];
+    entry.pendingEitherSide = NO;
+    [self handleRequest:orientation eitherSide:eitherSide forEntry:entry];
 }
 
 - (void)windowDidComeToFront:(DecoratedAppSceneViewController *)window {
@@ -444,12 +479,23 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
     UIDeviceOrientation device = UIDevice.currentDevice.orientation;
     if (UIDeviceOrientationIsLandscape(device)) {
         self.wasPhysicallyLandscape = YES;
+        self.portraitExitGeneration++; // cancel a pending portrait exit
         if (self.hostMask == UIInterfaceOrientationMaskLandscape) {
-            // Support flipping 180 degrees while locked landscape.
+            // Flip 180 degrees while locked landscape: follow,
+            // but only for a guest that allows both sides.
             UIInterfaceOrientation side = (device == UIDeviceOrientationLandscapeRight)
                 ? UIInterfaceOrientationLandscapeLeft
                 : UIInterfaceOrientationLandscapeRight;
-            if (side != self.landscapeSide) {
+            BOOL followsFlip = NO;
+            for (LCGuestOrientationEntry *entry in self.entries.allValues) {
+                if (entry.eitherSide &&
+                    UIInterfaceOrientationIsLandscape(entry.preferredOrientation) &&
+                    !entry.window.view.hidden) {
+                    entry.preferredOrientation = side;
+                    followsFlip = YES;
+                }
+            }
+            if (followsFlip && side != self.landscapeSide) {
                 [self applyHostMask:UIInterfaceOrientationMaskLandscape
                     restorePortrait:NO preferredSide:side];
             }
@@ -458,23 +504,32 @@ static void LCGuestOrientationDarwinCallback(CFNotificationCenterRef center, voi
     }
     // Only a real portrait after a real physical landscape exits;
     // face-up/down jitter must not kill a software landscape.
+    // Debounced: flipping 180 degrees passes through portrait,
+    // and exiting on that transient reading is what stopped
+    // the flip from ever reaching the other side.
     if (device != UIDeviceOrientationPortrait || !self.wasPhysicallyLandscape) return;
-    self.wasPhysicallyLandscape = NO;
-    BOOL anyLandscape = self.hostMask == UIInterfaceOrientationMaskLandscape;
-    for (LCGuestOrientationEntry *entry in self.entries.allValues) {
-        if (entry.temporaryFullscreen ||
-            UIInterfaceOrientationIsLandscape(entry.preferredOrientation)) {
-            anyLandscape = YES;
-            if (!entry.window.view.hidden &&
-                ![PiPManager.existingShared isPiPWithVC:entry.window.appSceneVC]) {
-                [self exitLandscapeForEntry:entry restoreWindow:YES];
+    NSInteger generation = ++self.portraitExitGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (self.portraitExitGeneration != generation) return;
+        if (UIDevice.currentDevice.orientation != UIDeviceOrientationPortrait) return;
+        self.wasPhysicallyLandscape = NO;
+        BOOL anyLandscape = self.hostMask == UIInterfaceOrientationMaskLandscape;
+        for (LCGuestOrientationEntry *entry in self.entries.allValues) {
+            if (entry.temporaryFullscreen ||
+                UIInterfaceOrientationIsLandscape(entry.preferredOrientation)) {
+                anyLandscape = YES;
+                if (!entry.window.view.hidden &&
+                    ![PiPManager.existingShared isPiPWithVC:entry.window.appSceneVC]) {
+                    [self exitLandscapeForEntry:entry restoreWindow:YES];
+                }
             }
         }
-    }
-    if (anyLandscape && self.hostMask == UIInterfaceOrientationMaskLandscape) {
-        [self unlockAllPeers];
-        [self applyHostMask:0 restorePortrait:YES preferredSide:UIInterfaceOrientationUnknown];
-    }
+        if (anyLandscape && self.hostMask == UIInterfaceOrientationMaskLandscape) {
+            [self unlockAllPeers];
+            [self applyHostMask:0 restorePortrait:YES preferredSide:UIInterfaceOrientationUnknown];
+        }
+    });
 }
 
 - (void)appDidEnterBackground {
