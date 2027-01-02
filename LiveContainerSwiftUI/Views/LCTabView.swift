@@ -242,7 +242,7 @@ struct LCTabView: View {
                 sharedModel.selectedTab = .sources
             default:
                 // Add-on URL handlers (orig nightly).
-                LCUITweakHelper.handleURL(url)
+                LCUITweakHelper.handle(url)
                 return
             }
             
