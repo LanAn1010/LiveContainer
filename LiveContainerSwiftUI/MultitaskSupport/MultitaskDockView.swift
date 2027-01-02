@@ -421,15 +421,18 @@ class AppInfoProvider {
             name: UIApplication.didBecomeActiveNotification,
             object: nil
         )
+        lastMultitaskHandleEnabled = multitaskHandleEnabled
         // A shake-hidden handle from a previous launch
         // stays hidden (the flag is persisted), and if
         // the switch is already on, start listening now.
         syncShakeListening()
+        observeWindowBoundsForHandle()
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
+        windowBoundsObservation?.invalidate()
         shakeMotionManager.stopDeviceMotionUpdates()
     }
 
@@ -448,9 +451,48 @@ class AppInfoProvider {
             }
         }
     }
+
+    /// Rotation does not always come with a device
+    /// orientation change — a guest going fullscreen
+    /// rotates the interface on its own — so the
+    /// window's own size is watched as well: when it
+    /// crosses between portrait and landscape, the
+    /// frame pass re-syncs the handle (the landscape
+    /// stand-down hangs off it). Only the crossing
+    /// acts; ordinary resizes pass through.
+    private var windowBoundsObservation: NSKeyValueObservation?
+    private var lastWindowWasLandscape: Bool?
+
+    private func observeWindowBoundsForHandle() {
+        guard let window = keyWindow else { return }
+        lastWindowWasLandscape = window.bounds.width > window.bounds.height
+        windowBoundsObservation = window.observe(\.bounds, options: [.new]) { [weak self] window, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let landscape = window.bounds.width > window.bounds.height
+                guard landscape != self.lastWindowWasLandscape else { return }
+                self.lastWindowWasLandscape = landscape
+                if self.isVisible {
+                    self.updateDockFrame(animated: false)
+                }
+            }
+        }
+    }
     
     @objc private func userDefaultsDidChange() {
         DispatchQueue.main.async {
+            // Turning the master switch back ON must
+            // bring the handle back: a shake-hidden
+            // flag from before would otherwise keep it
+            // gone with no visible reason (the shake
+            // row is collapsed away while the switch
+            // is off, so there is nothing to undo it
+            // with but this).
+            let handleEnabled = self.multitaskHandleEnabled
+            if self.lastMultitaskHandleEnabled == false, handleEnabled {
+                self.shakeHandleHidden = false
+            }
+            self.lastMultitaskHandleEnabled = handleEnabled
             self.settingsChanged.toggle()
             // The shake switch lands on the listener at
             // once: on starts listening, off stops it.
@@ -901,6 +943,54 @@ class AppInfoProvider {
         return defaults.bool(forKey: "LCSideSwipeQuickSwitch")
     }
 
+    // MARK: - Whether the handle may show (Ann 2027-01-01)
+
+    /// The master switch: OFF takes the handle — and
+    /// with it the tap and the side-swipe pull, which
+    /// live on the handle — off the edge. Multitask
+    /// itself is untouched: windows keep running and
+    /// the dock still expands by its other paths.
+    /// Absent reads as ON, so existing installs see
+    /// no change.
+    private var multitaskHandleEnabled: Bool {
+        let defaults = LCUtils.appGroupUserDefault
+        guard defaults.object(forKey: "LCMultitaskHandleEnabled") != nil else { return true }
+        return defaults.bool(forKey: "LCMultitaskHandleEnabled")
+    }
+
+    /// Stand the handle down while the window is
+    /// landscape (fullscreen video is where it
+    /// misbehaves most); portrait brings it back.
+    private var hideHandleInLandscapeEnabled: Bool {
+        LCUtils.appGroupUserDefault.bool(forKey: "LCHideHandleInLandscape")
+    }
+
+    /// Landscape as the eye sees it: the window wider
+    /// than tall. This follows the interface, not the
+    /// device — a guest rotating the host into
+    /// fullscreen counts, and a narrow split view on
+    /// iPad does not.
+    private var isWindowLandscape: Bool {
+        guard let bounds = keyWindow?.bounds else { return false }
+        return bounds.width > bounds.height
+    }
+
+    /// The ONE answer to "may the resting handle be on
+    /// screen": every path that plants or keeps the
+    /// handle asks here, so the master switch, the
+    /// landscape stand-down and the shake-hidden flag
+    /// can never disagree between call sites.
+    private var handleMayShow: Bool {
+        multitaskHandleEnabled
+            && !shakeHandleHidden
+            && !(hideHandleInLandscapeEnabled && isWindowLandscape)
+    }
+
+    /// Last master-switch value the defaults observer
+    /// saw, so turning it back ON can be told apart
+    /// from any other defaults write.
+    private var lastMultitaskHandleEnabled: Bool?
+
     // MARK: - Shake to hide the handle (Ann 2026-12-07)
 
     /// The Settings switch. Off by default; while it is off
@@ -963,7 +1053,7 @@ class AppInfoProvider {
         // the listener the background stop just killed.
         // Launch-time inactive is covered by the
         // didBecomeActive restart.
-        if shakeToHideHandleEnabled,
+        if shakeToHideHandleEnabled, multitaskHandleEnabled,
            UIApplication.shared.applicationState == .active {
             guard shakeMotionManager.isDeviceMotionAvailable,
                   !shakeMotionManager.isDeviceMotionActive else { return }
@@ -1041,8 +1131,18 @@ class AppInfoProvider {
         // Last line of defence: a settle timer firing
         // after the app left the foreground flips
         // nothing and writes no persisted flag.
+        // A handle that may not show (master switch
+        // off, landscape stand-down) cannot be shaken
+        // either: flipping the persisted flag unseen
+        // would surface later as a handle that stays
+        // gone for no visible reason. The one shake
+        // that still counts is bringing a shake-hidden
+        // handle back, which handleMayShow alone would
+        // refuse — hence the flag is asked separately.
         guard UIApplication.shared.applicationState == .active,
-              isVisible, isCollapsed else { return }
+              isVisible, isCollapsed,
+              multitaskHandleEnabled,
+              !(hideHandleInLandscapeEnabled && isWindowLandscape) else { return }
         let hidden = !shakeHandleHidden
         shakeHandleHidden = hidden
         shakeHapticGenerator.impactOccurred(intensity: 1.0)
@@ -1655,7 +1755,7 @@ class AppInfoProvider {
         // The last condition is the takeover guard: while an
         // external multitask UI （微珠） has the dock surface
         // hidden, no frame pass may resurrect the handle.
-        guard isDockHidden, isVisible, !shakeHandleHidden, let parent = hostingController?.view.superview,
+        guard isDockHidden, isVisible, handleMayShow, let parent = hostingController?.view.superview,
               hostingController?.view.isHidden == false else {
             // Recall (or dismissal): the handle goes at once
             // (Ann 2026-12-05) — no fade as the dock springs
@@ -1746,7 +1846,11 @@ class AppInfoProvider {
     /// instant swap in 336: appearance fades, only the
     /// disappearance is instant.)
     private func plantHiddenHandleForSlideOut(currentFrame: CGRect, isOnRightSide: Bool) -> LCHiddenDockHandleView? {
-        guard isVisible, let parent = hostingController?.view.superview else { return nil }
+        // The same one answer as the sync: a handle
+        // that may not show is not planted either, so
+        // the slide-out never crossfades one in only
+        // for the completion pass to take it away.
+        guard isVisible, handleMayShow, let parent = hostingController?.view.superview else { return nil }
         let handle = makeHiddenHandleIfNeeded()
         if handle.superview !== parent {
             handle.alpha = 0

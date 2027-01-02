@@ -1039,7 +1039,14 @@ int LiveContainerMain(int argc, char *argv[]) {
         void* sideStoreHandle = dlopen("@executable_path/Frameworks/SideStoreSupport.framework/SideStoreSupport", RTLD_LAZY);
     }
 
-    if ([lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"]) {
+    // Add-ons (orig nightly): UI tweaks in Tweaks/UIAddOns
+    // load into LiveContainer itself by default
+    // (LCAddOnsEnabled, default on). Sources stays a
+    // built-in vaeann tab, so no source add-on dylib.
+    NSNumber* addOnsEnabledObj = [lcUserDefaults objectForKey:@"LCAddOnsEnabled"];
+    BOOL addOnsEnabled = (!addOnsEnabledObj || [addOnsEnabledObj boolValue]);
+    BOOL loadTweaksToSelf = [lcUserDefaults boolForKey:@"LCLoadTweaksToSelf"] || [lcUserDefaults boolForKey:@"LCLoadTweaksToSelfv2"];
+    if (loadTweaksToSelf || addOnsEnabled) {
         NSString *tweakFolder = nil;
         if (isSharedBundle) {
             NSURL *appGroupPath = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:[LCSharedUtils appGroupID]];
@@ -1053,13 +1060,27 @@ int LiveContainerMain(int argc, char *argv[]) {
         // (CZFHostKeepAlive), so exclude the dylib from the folder
         // TweakLoader is about to load into this process. The file
         // is (re)deployed for guests later, at AppDelegate launch.
+        NSString* addOnFolder = [tweakFolder stringByAppendingPathComponent:@"UIAddOns"];
+        NSArray<NSString*>* addOnContents = addOnsEnabled ? [fm contentsOfDirectoryAtPath:addOnFolder error:nil] : nil;
+        BOOL hasAddOns = addOnContents.count > 0;
+        if (!loadTweaksToSelf && !hasAddOns) {
+            // Nothing to load into ourselves.
+        } else {
         [fm removeItemAtPath:[tweakFolder stringByAppendingPathComponent:@"CZFKeepAlive.dylib"] error:nil];
-        setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+        if (hasAddOns) {
+            guestAppInfo = @{@"LCTweakFolder": @"UIAddOns"};
+        }
+        if (loadTweaksToSelf) {
+            setenv("LC_GLOBAL_TWEAKS_FOLDER", tweakFolder.UTF8String, 1);
+        } else {
+            setenv("LC_TWEAKS_FOLDER_ROOT", tweakFolder.UTF8String, 1);
+        }
 #if TARGET_OS_MACCATALYST || TARGET_OS_SIMULATOR
         extern void DyldHookLoadableIntoProcess(void);
         DyldHookLoadableIntoProcess();
 #endif
         dlopen("@executable_path/Frameworks/TweakLoader.dylib", RTLD_LAZY);
+        }
     }
 
     int (*LiveContainerSwiftUIMain)(void) = dlsym(LiveContainerSwiftUIHandle, "main");

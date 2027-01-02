@@ -798,10 +798,11 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 static NSString *lcGuestOrientationKey = nil;
 static NSString *lcGuestOrientationDirectory = nil;
 static UIInterfaceOrientation lcGuestLastOrientation = UIInterfaceOrientationUnknown;
+static BOOL lcGuestLastEitherSide = NO;
 static NSTimeInterval lcGuestLastOrientationTime = 0;
 static BOOL lcGuestOrientationHooksInstalled = NO;
 
-static void LCGuestOrientationReport(UIInterfaceOrientation orientation, NSString *source) {
+static void LCGuestOrientationReportEither(UIInterfaceOrientation orientation, BOOL eitherSide, NSString *source) {
     if (orientation == UIInterfaceOrientationPortraitUpsideDown) {
         orientation = UIInterfaceOrientationPortrait;
     }
@@ -811,12 +812,15 @@ static void LCGuestOrientationReport(UIInterfaceOrientation orientation, NSStrin
     if (!lcGuestOrientationKey.length || !lcGuestOrientationDirectory.length) return;
     NSTimeInterval now = CFAbsoluteTimeGetCurrent();
     // Same direction within 0.9s is a duplicate (Gnoix).
-    if (orientation == lcGuestLastOrientation && now - lcGuestLastOrientationTime < 0.9) return;
+    if (orientation == lcGuestLastOrientation && eitherSide == lcGuestLastEitherSide &&
+        now - lcGuestLastOrientationTime < 0.9) return;
     lcGuestLastOrientation = orientation;
+    lcGuestLastEitherSide = eitherSide;
     lcGuestLastOrientationTime = now;
     [NSFileManager.defaultManager createDirectoryAtPath:lcGuestOrientationDirectory
                             withIntermediateDirectories:YES attributes:nil error:nil];
     NSDictionary *dict = @{@"orientation": @(orientation),
+                           @"eitherSide": @(eitherSide),
                            @"timestamp": @(now),
                            @"source": source ?: @"guest"};
     NSString *path = [lcGuestOrientationDirectory stringByAppendingPathComponent:
@@ -826,6 +830,10 @@ static void LCGuestOrientationReport(UIInterfaceOrientation orientation, NSStrin
                       stringByAppendingString:lcGuestOrientationKey];
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
                                          (__bridge CFStringRef)name, NULL, NULL, true);
+}
+
+static void LCGuestOrientationReport(UIInterfaceOrientation orientation, NSString *source) {
+    LCGuestOrientationReportEither(orientation, NO, source);
 }
 
 static BOOL LCGuestOrientationIsSystemOverlay(UIViewController *vc) {
@@ -866,15 +874,33 @@ static UIViewController *LCGuestOrientationTopViewController(UIViewController *h
     return vc;
 }
 
+// Legacy orientation setters name one side even when the
+// page supports both; carry the either-side allowance from
+// the top controller so a 180-degree flip can follow.
+static void LCGuestOrientationReportLegacy(UIInterfaceOrientation orientation, NSString *source) {
+    BOOL eitherSide = NO;
+    if (UIInterfaceOrientationIsLandscape(orientation)) {
+        UIViewController *vc = LCGuestOrientationTopViewController(nil);
+        UIInterfaceOrientationMask mask = vc ? vc.supportedInterfaceOrientations : 0;
+        eitherSide = (mask & UIInterfaceOrientationMaskLandscape) ==
+                     UIInterfaceOrientationMaskLandscape;
+    }
+    LCGuestOrientationReportEither(orientation, eitherSide, source);
+}
+
 static void LCGuestOrientationHandleMask(UIInterfaceOrientationMask mask, NSString *source) {
     if (mask == 0) return;
     BOOL hasLandscape = (mask & UIInterfaceOrientationMaskLandscape) != 0;
     BOOL hasPortrait = (mask & (UIInterfaceOrientationMaskPortrait |
                                 UIInterfaceOrientationMaskPortraitUpsideDown)) != 0;
     if (hasLandscape && !hasPortrait) {
+        BOOL eitherSide = (mask & UIInterfaceOrientationMaskLandscape) ==
+                          UIInterfaceOrientationMaskLandscape;
         UIInterfaceOrientation side = (mask & UIInterfaceOrientationMaskLandscapeRight)
             ? UIInterfaceOrientationLandscapeRight : UIInterfaceOrientationLandscapeLeft;
-        LCGuestOrientationReport(side, source);
+        // Both sides allowed: report that as-is; the host picks
+        // the side from how the phone is physically held.
+        LCGuestOrientationReportEither(side, eitherSide, source);
         return;
     }
     // Only take portrait back after a landscape report, and only
@@ -941,16 +967,16 @@ static void LCGuestOrientationEvaluateLater(UIViewController *hint, NSString *so
 @implementation UIDevice (LCGuestOrientationHook)
 - (void)lc_setValue:(id)value forKey:(NSString *)key {
     if ([key isEqualToString:@"orientation"] && [value respondsToSelector:@selector(integerValue)]) {
-        LCGuestOrientationReport([value integerValue], @"UIDevice.setValue");
+        LCGuestOrientationReportLegacy([value integerValue], @"UIDevice.setValue");
     }
     [self lc_setValue:value forKey:key];
 }
 - (void)lc_setOrientation:(UIInterfaceOrientation)orientation {
-    LCGuestOrientationReport(orientation, @"UIDevice.setOrientation");
+    LCGuestOrientationReportLegacy(orientation, @"UIDevice.setOrientation");
     [self lc_setOrientation:orientation];
 }
 - (void)lc_setOrientation:(UIInterfaceOrientation)orientation animated:(BOOL)animated {
-    LCGuestOrientationReport(orientation, @"UIDevice.setOrientationAnimated");
+    LCGuestOrientationReportLegacy(orientation, @"UIDevice.setOrientationAnimated");
     [self lc_setOrientation:orientation animated:animated];
 }
 @end
@@ -959,7 +985,7 @@ static void LCGuestOrientationEvaluateLater(UIViewController *hint, NSString *so
 @end
 @implementation UIApplication (LCGuestOrientationHook)
 - (void)lc_setStatusBarOrientation:(UIInterfaceOrientation)orientation animated:(BOOL)animated {
-    LCGuestOrientationReport(orientation, @"UIApplication.statusBarOrientation");
+    LCGuestOrientationReportLegacy(orientation, @"UIApplication.statusBarOrientation");
     [self lc_setStatusBarOrientation:orientation animated:animated];
 }
 @end

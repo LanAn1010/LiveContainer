@@ -78,9 +78,25 @@ static void showDlerrAlert(NSString *error) {
 
  __attribute__((constructor))
 static void TweakLoaderConstructor() {
-    const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
-    NSString *globalTweakFolder = @(tweakFolderC);
-    unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
+    // Orig nightly add-on support: LC_TWEAKS_FOLDER_ROOT
+    // points at the Tweaks root, global tweaks live in
+    // its "global" subfolder and the selected folder is
+    // relative to the root. Legacy guest launches keep
+    // LC_GLOBAL_TWEAKS_FOLDER (global = root itself) so
+    // existing global tweaks keep loading unchanged.
+    const char *tweakRootC = getenv("LC_TWEAKS_FOLDER_ROOT");
+    NSString *tweakFolderRoot = nil;
+    NSString *globalTweakFolder = nil;
+    if (tweakRootC) {
+        tweakFolderRoot = @(tweakRootC);
+        unsetenv("LC_TWEAKS_FOLDER_ROOT");
+        globalTweakFolder = [tweakFolderRoot stringByAppendingPathComponent:@"global"];
+    } else {
+        const char *tweakFolderC = getenv("LC_GLOBAL_TWEAKS_FOLDER");
+        globalTweakFolder = @(tweakFolderC);
+        tweakFolderRoot = globalTweakFolder;
+        unsetenv("LC_GLOBAL_TWEAKS_FOLDER");
+    }
     
     if([NSUserDefaults.guestAppInfo[@"dontInjectTweakLoader"] boolValue]) {
         // don't load any tweak since tweakloader is loaded after all initializers
@@ -136,7 +152,7 @@ static void TweakLoaderConstructor() {
     // Load selected tweak folder, recursively
     if (tweakFolderName.length > 0) {
         NSLog(@"Loading tweaks from the selected folder");
-        NSString *tweakFolder = [globalTweakFolder stringByAppendingPathComponent:tweakFolderName];
+        NSString *tweakFolder = [tweakFolderRoot stringByAppendingPathComponent:tweakFolderName];
         loadTweaksRecursively([NSURL fileURLWithPath:tweakFolder], errors);
     }
 

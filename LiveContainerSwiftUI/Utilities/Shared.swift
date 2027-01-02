@@ -53,7 +53,14 @@ struct LCPath {
 }
 
 class SharedModel: ObservableObject {
-    @Published var selectedTab: LCTabIdentifier = .apps
+    @Published var selectedTab: LCTabIdentifier = .apps {
+        didSet {
+            guard selectedTab != oldValue else { return }
+            NotificationCenter.default.post(name: .LCUITabSelectionDidChange, object: selectedTab.id)
+        }
+    }
+    @Published var tabLayout = LCTabLayout()
+    @Published var tabBadges: [String: String] = [:]
     @Published var deepLink: URL?
     
     @Published var isHiddenAppUnlocked = false
@@ -105,6 +112,33 @@ class SharedModel: ObservableObject {
 class DataManager {
     static let shared = DataManager()
     let model = SharedModel()
+}
+
+extension LCUITweakHelper: LCUITabSelection {
+    public static var selectedTab: String {
+        DataManager.shared.model.selectedTab.id
+    }
+
+    @discardableResult
+    public static func setBadge(_ text: String?, forTab tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard model.tabs.contains(where: { $0.id == tag }) else { return false }
+        if model.tabBadges[tag] != text {
+            model.tabBadges[tag] = text
+        }
+        return true
+    }
+
+    @discardableResult
+    public static func selectTab(_ tag: String) -> Bool {
+        let model = DataManager.shared.model
+        guard model.visibleTabs.contains(where: { $0.id == tag }) else { return false }
+        let tab = LCTabIdentifier(id: tag)
+        if model.selectedTab != tab {
+            model.selectedTab = tab
+        }
+        return true
+    }
 }
 
 class AlertHelper<T> : ObservableObject {
@@ -301,6 +335,8 @@ extension NSNotification {
     static let OpenInstalledAppNotification = Notification.Name.init("OpenInstalledAppNotification")
     static let MultitaskRunningAppsChanged = Notification.Name.init("MultitaskRunningAppsChanged")
     static let MultitaskCloseWindowRequested = Notification.Name.init("MultitaskCloseWindowRequested")
+    static let LCUITabSelectionDidChange = Notification.Name.init("LCUITabSelectionDidChangeNotification")
+    static let LCUIAppListDidChange = Notification.Name.init("LCUIAppListDidChangeNotification")
 }
 
 public enum LCTabIdentifier: Hashable {
@@ -308,6 +344,28 @@ public enum LCTabIdentifier: Hashable {
     case apps
     case tweaks
     case settings
+    // Add-on tab (orig nightly add-on support), by tag.
+    case addon(String)
+
+    var id: String {
+        switch self {
+        case .sources: return "sources"
+        case .apps: return "apps"
+        case .tweaks: return "tweaks"
+        case .settings: return "settings"
+        case .addon(let tag): return tag
+        }
+    }
+
+    init(id: String) {
+        switch id {
+        case "sources": self = .sources
+        case "apps": self = .apps
+        case "tweaks": self = .tweaks
+        case "settings": self = .settings
+        default: self = .addon(id)
+        }
+    }
 }
 
 

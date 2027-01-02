@@ -87,6 +87,8 @@ struct LCTabView: View {
     // app opens on Apps. Build each tab on first visit
     // and keep it alive afterwards.
     @State private var visitedTabs: Set<LCTabIdentifier> = [.apps]
+    @StateObject private var addOnControllers = LCTabControllerStore()
+    @State private var startupTabApplied = false
 
     @ViewBuilder
     private func tabContent<Content: View>(_ tab: LCTabIdentifier, @ViewBuilder content: () -> Content) -> some View {
@@ -97,39 +99,56 @@ struct LCTabView: View {
         }
     }
 
+    @ViewBuilder
+    private func tabViewContent(_ tab: LCTab) -> some View {
+        switch tab.id {
+        case "sources":
+            LCSourcesView()
+        case "apps":
+            LCAppListView()
+        case "tweaks":
+            LCTweaksView()
+        case "settings":
+            LCSettingsView()
+        default:
+            if let item = tab.addOnItem {
+                LCTabBarItemView(item: item, controllers: addOnControllers)
+                    .ignoresSafeArea(.container)
+            }
+        }
+    }
+
+    private func tabBadge(_ tab: LCTab) -> Text? {
+        if tab.id == "sources", sourceUpdateBadgeCount > 0 {
+            return Text(verbatim: "\(sourceUpdateBadgeCount)")
+        }
+        return sharedModel.tabBadges[tab.id].map { Text(verbatim: $0) }
+    }
+
     let pub = NotificationCenter.default.publisher(for: UIScene.didDisconnectNotification)
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
-            if DataManager.shared.model.multiLCStatus != 2 {
-                tabContent(.sources) { LCSourcesView() }
-                    .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
-                    }
-                    .badge(sourceUpdateBadgeCount)
-                    .tag(LCTabIdentifier.sources)
-            }
-            tabContent(.apps) { LCAppListView() }
-                .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+            ForEach(sharedModel.visibleTabs) { tab in
+                tabContent(LCTabIdentifier(id: tab.id)) {
+                    tabViewContent(tab)
                 }
-                .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                tabContent(.tweaks) { LCTweaksView() }
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                    }
-                    .tag(LCTabIdentifier.tweaks)
-            }
-            
-            tabContent(.settings) { LCSettingsView() }
                 .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                    Label(tab.title, systemImage: tab.systemImage)
                 }
-                .tag(LCTabIdentifier.settings)
+                .badge(tabBadge(tab))
+                .tag(LCTabIdentifier(id: tab.id))
+            }
         }
         .onChange(of: sharedModel.selectedTab) { tab in
             visitedTabs.insert(tab)
+        }
+        .onAppear {
+            if !startupTabApplied {
+                startupTabApplied = true
+                sharedModel.selectStartupTab()
+                visitedTabs.insert(sharedModel.selectedTab)
+            }
         }
         .downloadCapsule(helper: downloadHelper, sharedModel: sharedModel)
         .environmentObject(downloadHelper)
@@ -222,6 +241,8 @@ struct LCTabView: View {
             case "source":
                 sharedModel.selectedTab = .sources
             default:
+                // Add-on URL handlers (orig nightly).
+                LCUITweakHelper.handleURL(url)
                 return
             }
             

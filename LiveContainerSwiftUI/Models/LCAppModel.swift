@@ -1,12 +1,17 @@
 import Foundation
 
 protocol LCAppModelDelegate {
+    func appDidLaunch()
     func closeNavigationView()
     func changeAppVisibility(app : LCAppModel)
     func jitLaunch(appName: String, classicMode: UInt) async
     func jitLaunch(withScript script: String, appName: String, classicMode: UInt) async
     func jitLaunch(withPID pid: Int, withScript script: String?, appName: String) async
     func showRunWhenMultitaskAlert() async -> Bool?
+}
+
+extension LCAppModelDelegate {
+    func appDidLaunch() {}
 }
 
 class LCAppModel: ObservableObject, Hashable {
@@ -419,6 +424,7 @@ class LCAppModel: ObservableObject, Hashable {
 
         await MainActor.run {
             isAppRunning = false
+            delegate?.appDidLaunch()
         }
     }
     

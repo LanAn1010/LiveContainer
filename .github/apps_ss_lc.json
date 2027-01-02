@@ -106,6 +106,14 @@
           "track": "stable",
           "releases": [
             {
+              "version": "3.8.16.459",
+              "date": "2026-12-29T11:19:04Z",
+              "localizedDescription": "稳定版，转正自每夜构建 3.8.16.459。\n\n更新内容：\n- 内嵌 SideStore 更新至 0.7.0.165：免回环直连、后台续签分路、配对文件合并导入导出、登录修复与序列号身份、-29004 弹窗换身份重试、镜像测速实时进度\n- LiveContainer 多任务客人横屏完整适配，应用图标长按新增「画中画启动」，关应用先停画中画\n- GitHub 镜像改版：全部镜像显示，测速中绿色实时速度加百分比，退出列表才重排\n- 任务栏恢复长按关闭、双击最大化/窗口化",
+              "downloadURL": "https://github.com/vaeann/LiveContainer/releases/download/v3.8.16.459/LiveContainer%2BSideStore.ipa",
+              "size": 32177459,
+              "sha256": "3b178d5a55dd5d3bd04d22ae725065fd72ba000780d1b1980a54fce2034c4910"
+            },
+            {
               "version": "3.8.16.441",
               "date": "2026-12-25T10:21:01Z",
               "localizedDescription": "稳定版，转正自每夜构建 3.8.16.441。\n\n更新内容：\n- 内嵌 SideStore 更新至 0.7.0.147：GitHub 镜像、本机 Anisette 与本地 VPN 默认关、默认客户端配置可直接登录、宿主刷新兜底、自定义应用 ID 居中弹窗、下载横条美化\n- LiveContainer 新增 GitHub 镜像，源页筛选菜单与分类五类，内置源地址隐藏\n- 六个设置默认开启，修复把手摇晃隐藏切后台后误触\n- 跟进上游 3.8.16 三处修复",

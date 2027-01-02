@@ -143,8 +143,10 @@ struct LCSettingsView: View {
                 // Each row keeps its own availability rules,
                 // and the second-instance diagnose link that
                 // lived in the multi-LC card stays with it.
+                // Multi-LC row: any detected app group
+                // (orig 8479226).
                 Section {
-                    if (store != .Unknown && store != .ADP) || LCUtils.isAppGroupAltStoreLike() {
+                    if LCSharedUtils.appGroupID() != nil {
                         NavigationLink {
                             LCMultiLCManagementView()
                         } label: {
@@ -252,6 +254,12 @@ struct LCSettingsView: View {
                 }
                 
                 Section{
+                    NavigationLink("lc.addOns.tabs".loc) {
+                        LCTabManagementView()
+                    }
+                    NavigationLink("lc.addOns.title".loc) {
+                        LCAddOnsView()
+                    }
                     Toggle(isOn: $dynamicColors) {
                         Text("lc.settings.dynamicColors".loc)
                     }

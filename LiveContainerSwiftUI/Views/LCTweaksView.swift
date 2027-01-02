@@ -567,8 +567,12 @@ struct LCTweakFolderView : View {
                 let isTweak = toPath.lastPathComponent.hasSuffix(".dylib")
                 let isSigned = LCTweakItem.isExecutableSigned(fileUrl: toPath, isFramework: isFramework, isTweak: isTweak)
                 self.tweakItems.append(LCTweakItem(fileUrl: toPath, isFolder: false, isFramework: isFramework, isTweak: isTweak, isEnabled: true, isSigned: isSigned))
+                // Sign the added tweak right away (orig nightly).
+                try await LCUtils.signTweaks(tweakFolderUrl: toPath, force: true) { p in
+                    isTweakSigning = true
+                }
+                isTweakSigning = false
             }
-            try await LCUtils.signTweaks(tweakFolderUrl: self.baseUrl, force: false)
             refreshSignedStates()
         } catch {
             errorInfo = error.localizedDescription
